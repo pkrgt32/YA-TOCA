@@ -286,6 +286,27 @@ class AppTest {
         assertEquals(listOf(8 * 60, 20 * 60), centro.estado.value.recordatorios.single().horas)
     }
 
+    @Test fun intervaloEscritoPorLaPersona() {
+        pantalla.onNodeWithContentDescription("Agregar").performClick()
+        pantalla.onNodeWithText("Tomar agua").performClick()
+        val cada = pantalla.onNode(hasSetTextAction() and hasText("Cada"))
+        // Vacío, cero o muy corto no se guarda ni rompe la pantalla
+        for (malo in listOf("", "0", "4", "999")) {
+            cada.performScrollTo().performTextReplacement(malo)
+            pantalla.onNodeWithText(if (malo == "999") "horas" else "minutos").performClick()
+            pantalla.onNodeWithText("Guardar").performScrollTo().performClick()
+            pantalla.onNodeWithText("Escribe cada cuánto", substring = true).assertExists()
+        }
+        cada.performScrollTo().performTextReplacement("45")
+        pantalla.onNodeWithText("minutos").performClick()
+        foto("10-cada")
+        pantalla.onNodeWithText("Guardar").performScrollTo().performClick()
+        val r = centro.estado.value.recordatorios.single()
+        assertEquals(45, r.cadaMinutos)
+        assertEquals(listOf(540, 585, 630), r.horasDelDia.take(3))
+        assertEquals("1 h 30 min", cadaCuanto(90))
+    }
+
     @Test fun cambiarSoloElNombreNoPierdeLoPendiente() {
         medicina()
         suenaLaAlarma()

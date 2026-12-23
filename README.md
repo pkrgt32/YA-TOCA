@@ -12,7 +12,7 @@ y cosas por hacer, y **vuelve a preguntar hasta que contestes**.
 - Lo que se repite varias veces al día, como el agua, deja de preguntar 30 minutos después de la última hora del día.
 - Muestra a qué hora hiciste cada cosa hoy, para no dudar si ya tomaste la pastilla.
 - Cubre toda la pantalla aunque uses otra app o el teléfono esté bloqueado (se apaga en Ajustes).
-- «Varias veces al día» puede ser cada cierto tiempo o a horas exactas.
+- «Varias veces al día» puede ser cada cierto tiempo (el que escribas, desde 5 minutos) o a horas exactas.
 - Funciona sin internet y sin cuenta. Los datos no salen del teléfono.
 
 ## Sonido en No molestar

@@ -18,10 +18,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
 private const val MAX_TITULO = 80
+private val INTERVALO_VALIDO = 5..23 * 60
 
 /** Un punto de partida ya llenado para que casi siempre baste con escribir el nombre y guardar. */
 private fun inicial(c: Categoria, ahora: Long, motor: Motor): Recordatorio {
@@ -172,12 +174,16 @@ private fun Formulario(
             error = when {
                 r.titulo.isBlank() -> "Escribe qué te recuerdo."
                 r.repeticion == Repeticion.DIAS && r.dias.isEmpty() -> "Elige al menos un día."
+                r.repeticion == Repeticion.CADA_RATO && r.horas.isEmpty() && r.cadaMinutos !in INTERVALO_VALIDO ->
+                    "Escribe cada cuánto: de 5 minutos a 23 horas."
                 r.repeticion == Repeticion.CADA_RATO && r.horas.isEmpty() && r.horaFin <= r.hora -> "«Hasta» debe ser más tarde que la primera vez."
                 r.repeticion == Repeticion.UNA_VEZ && !sinCambioDeHora &&
                     motor.instante(r.fecha ?: hoy, r.hora) <= ahora -> "Esa hora ya pasó. Elige otra."
                 else -> null
             }
-            if (error == null) alGuardar(r.copy(titulo = r.titulo.trim()))
+            if (error == null) alGuardar(
+                r.copy(titulo = r.titulo.trim(), cadaMinutos = r.cadaMinutos.takeIf { it in INTERVALO_VALIDO } ?: 120),
+            )
         },
         Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 60.dp), shape = RoundedCornerShape(16.dp),
     ) { Text("Guardar", style = MaterialTheme.typography.titleMedium) }
@@ -206,14 +212,36 @@ private fun HorasExactas(horas: List<Int>, alCambiar: (List<Int>) -> Unit) {
 @Composable
 private fun CadaCiertoTiempo(r: Recordatorio, cambiar: (Recordatorio) -> Unit) {
     val contexto = LocalContext.current
+    val enHoras = r.cadaMinutos % 60 == 0
+    var unidad by remember { mutableIntStateOf(if (enHoras) 60 else 1) }
+    var numero by remember { mutableStateOf("${if (enHoras) r.cadaMinutos / 60 else r.cadaMinutos}") }
+    // Vacío o fuera de rango se acepta mientras se escribe; se revisa al guardar.
+    fun poner(n: String, u: Int) {
+        numero = n
+        unidad = u
+        cambiar(r.copy(cadaMinutos = (n.toIntOrNull() ?: 0) * u))
+    }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(30, 60, 120, 180, 240, 360, 480, 720).forEach { m ->
-            Opcion("Cada ${cadaCuanto(m)}", r.cadaMinutos == m) { cambiar(r.copy(cadaMinutos = m)) }
+        listOf(15, 30, 60, 120).forEach { m ->
+            Opcion("Cada ${cadaCuanto(m)}", r.cadaMinutos == m) {
+                if (m % 60 == 0) poner("${m / 60}", 60) else poner("$m", 1)
+            }
         }
+    }
+    Text("O escribe el tuyo:", style = MaterialTheme.typography.bodyLarge)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            numero, { poner(it.filter(Char::isDigit).take(3), unidad) }, Modifier.weight(1f),
+            label = { Text("Cada") }, singleLine = true, shape = RoundedCornerShape(16.dp),
+            textStyle = MaterialTheme.typography.titleLarge,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        )
+        Opcion("minutos", unidad == 1) { poner(numero, 1) }
+        Opcion("horas", unidad == 60) { poner(numero, 60) }
     }
     BotonHora("Primera vez", r.hora) { cambiar(r.copy(hora = it)) }
     BotonHora("Hasta", r.horaFin) { cambiar(r.copy(horaFin = it)) }
-    if (r.horaFin > r.hora) Text(
+    if (r.horaFin > r.hora && r.cadaMinutos in INTERVALO_VALIDO) Text(
         "Sonará a las " + r.horasDelDia.let { veces ->
             if (veces.size <= 8) veces.joinToString { contexto.hora(it) }
             else veces.take(3).joinToString { contexto.hora(it) } + "… (${veces.size} veces al día)"

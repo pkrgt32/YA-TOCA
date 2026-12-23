@@ -27,8 +27,9 @@ fun nombreDia(dia: LocalDate, hoy: LocalDate): String = when (dia) {
 
 fun cadaCuanto(minutos: Int) = when {
     minutos < 60 -> "$minutos min"
-    minutos == 60 -> "1 hora"
-    else -> "${minutos / 60} horas"
+    minutos == 60 -> "hora"
+    minutos % 60 == 0 -> "${minutos / 60} horas"
+    else -> "${minutos / 60} h ${minutos % 60} min"
 }
 
 fun Context.describir(r: Recordatorio, hoy: LocalDate): String = when (r.repeticion) {
