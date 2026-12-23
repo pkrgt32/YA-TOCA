@@ -25,9 +25,10 @@ object Avisos {
      * Con el permiso especial, además se marca como prioritario. Se repite al volver a la app
      * porque Android solo acepta esa marca después de dar el permiso.
      */
-    fun crearCanal(c: Context) {
-        val gestor = gestor(c)
-        val canal = NotificationChannel(CANAL, "Recordatorios", NotificationManager.IMPORTANCE_HIGH).apply {
+    fun crearCanal(c: Context) = gestor(c).createNotificationChannel(canal(c))
+
+    internal fun canal(c: Context) =
+        NotificationChannel(CANAL, "Recordatorios", NotificationManager.IMPORTANCE_HIGH).apply {
             description = "Preguntas de «¿Ya lo hiciste?»"
             setSound(
                 Uri.parse("${ContentResolver.SCHEME_ANDROID_RESOURCE}://${c.packageName}/raw/ya_toca"),
@@ -36,10 +37,8 @@ object Avisos {
             )
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 400, 200, 400, 200, 600)
-            if (gestor.isNotificationPolicyAccessGranted) setBypassDnd(true)
+            if (gestor(c).isNotificationPolicyAccessGranted) setBypassDnd(true)
         }
-        gestor.createNotificationChannel(canal)
-    }
 
     fun mostrar(c: Context, r: Recordatorio) {
         val vez = r.pendienteDesde ?: return

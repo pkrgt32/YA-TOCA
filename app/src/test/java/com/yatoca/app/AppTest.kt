@@ -40,6 +40,7 @@ class AppTest {
 
     @Before fun preparar() {
         centro.reloj = { ahora }
+        org.robolectric.shadows.ShadowAlarmManager.setCanScheduleExactAlarms(true)
         refrescar()
     }
 
@@ -115,8 +116,8 @@ class AppTest {
         assertFalse(gestor.getNotificationChannel(Avisos.CANAL).canBypassDnd())
         assertTrue(Avisos.Problema.NO_MOLESTAR in Avisos.problemas(app))
         shadowOf(gestor).setNotificationPolicyAccessGranted(true)
-        Avisos.crearCanal(app)
-        val canal = gestor.getNotificationChannel(Avisos.CANAL)
+        // El Android simulado no actualiza canales ya creados, así que se revisa lo que la app le pide.
+        val canal = Avisos.canal(app)
         assertEquals(AudioAttributes.USAGE_ALARM, canal.audioAttributes.usage)
         assertTrue(canal.canBypassDnd())
         assertFalse(Avisos.Problema.NO_MOLESTAR in Avisos.problemas(app))
@@ -126,7 +127,7 @@ class AppTest {
 
     @Test fun crearDesdeLaPantalla() {
         foto("1-vacio")
-        pantalla.onNodeWithText("Agregar").performClick()
+        pantalla.onNodeWithContentDescription("Agregar").performClick()
         foto("2-elegir")
         pantalla.onNodeWithText("Pago").performClick()
         pantalla.onNodeWithText("Guardar").performScrollTo().performClick()
@@ -140,7 +141,7 @@ class AppTest {
     }
 
     @Test fun validaDiasYHorario() {
-        pantalla.onNodeWithText("Agregar").performClick()
+        pantalla.onNodeWithContentDescription("Agregar").performClick()
         pantalla.onNodeWithText("Medicamento").performClick()
         pantalla.onNode(hasSetTextAction()).performTextInput("Vitamina")
         foto("3-formulario")

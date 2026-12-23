@@ -38,7 +38,7 @@ fun PantallaAjustes(a: Ajustes, problemas: List<Avisos.Problema>, alCambiar: (Aj
         }
         item {
             Seccion("Si no contesto, vuelve a preguntar")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(3, 5, 10, 15).forEach { m ->
                     Opcion("Cada $m min", a.insistirCada == m) { alCambiar(a.copy(insistirCada = m)) }
                 }

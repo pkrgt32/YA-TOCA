@@ -105,7 +105,7 @@ private fun Formulario(
     )
 
     Seccion("¿Cada cuándo?")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Repeticion.entries.forEach { op ->
             Opcion(op.nombre, r.repeticion == op) {
                 val fecha = if (op == Repeticion.UNA_VEZ) r.fecha?.takeIf { it >= hoy } ?: hoy else null
@@ -140,7 +140,7 @@ private fun Formulario(
             BotonHora("Hora", r.hora) { cambiar(r.copy(hora = it)) }
         }
         Repeticion.CADA_RATO -> {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(30, 60, 120, 180, 240, 360, 480, 720).forEach { m ->
                     Opcion("Cada ${cadaCuanto(m)}", r.cadaMinutos == m) { cambiar(r.copy(cadaMinutos = m)) }
                 }

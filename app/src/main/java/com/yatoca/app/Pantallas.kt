@@ -97,7 +97,8 @@ fun AppYaToca(centro: Centro) {
             if (pestana != Pestana.AJUSTES) ExtendedFloatingActionButton(
                 onClick = { editando = NUEVO },
                 containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
-                icon = { Icon(painterResource(R.drawable.ic_mas), null) }, text = { Text("Agregar") },
+                // El texto del botón no lo leen los lectores de pantalla; el del ícono sí.
+                icon = { Icon(painterResource(R.drawable.ic_mas), "Agregar") }, text = { Text("Agregar") },
             )
         },
     ) { margen ->
@@ -136,11 +137,11 @@ private fun PantallaHoy(
 
     LazyColumn(contentPadding = MARGEN_LISTA, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Titulo(nombreDiaLargo(hoy)) }
-        items(problemas, key = { "p$it" }) { TarjetaProblema(it, alArreglado) }
-
         items(pendientes, key = { "r${it.id}" }) { r ->
             TarjetaPendiente(r, ahora, { alHecho(r) }, { alPosponer(r) }, { alHoyNo(r) })
         }
+        // Uno a la vez, el más grave, para no abrumar. En Ajustes se ven todos.
+        items(problemas.take(1), key = { "p$it" }) { TarjetaProblema(it, alArreglado) }
         if (pendientes.isEmpty()) item {
             Tarjeta {
                 Column(Modifier.padding(20.dp)) {
