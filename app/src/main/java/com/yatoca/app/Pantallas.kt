@@ -72,7 +72,7 @@ fun AppYaToca(centro: Centro) {
         val original = estado.recordatorios.find { it.id == editando }
         BackHandler { editando = CERRADO }
         PantallaEditar(
-            original, ahora, centro.motor,
+            original, estado, ahora, centro.motor,
             alGuardar = { centro.guardarRecordatorio(it); actualizar(); editando = CERRADO },
             alBorrar = { centro.borrar(editando); editando = CERRADO },
             alCerrar = { editando = CERRADO },
@@ -106,7 +106,10 @@ fun AppYaToca(centro: Centro) {
             when (pestana) {
                 Pestana.HOY -> PantallaHoy(
                     estado, ahora, centro.motor, problemas,
-                    alHecho = { r -> responder("Listo: ${r.titulo}") { centro.hecho(r.id) } },
+                    alHecho = { r -> 
+                        val luego = estado.seguidores(r.id)
+                            .joinToString("") { ". En ${duracion(it.espera)}: ${it.titulo}" }
+                        responder("Listo: ${r.titulo}$luego") { centro.hecho(r.id) } },
                     alPosponer = { r -> responder("Te pregunto en 10 minutos") { centro.posponer(r.id) } },
                     alHoyNo = { r ->
                         val manana = r.repeticion == Repeticion.UNA_VEZ || r.repeticion == Repeticion.MENSUAL
@@ -237,7 +240,7 @@ private fun PantallaTodos(
         Categoria.entries.forEach { c ->
             val grupo = estado.recordatorios.filter { it.categoria == c }.sortedBy { it.titulo.lowercase() }
             items(grupo, key = { it.id }) { r ->
-                val detalle = contexto.describir(r, hoy)
+                val detalle = contexto.describir(r, hoy, estado.recordatorios)
                 Fila(c, r.titulo, if (r.activo) detalle else "En pausa. $detalle", { alAbrir(r) }) {
                     Switch(
                         r.activo, { alActivar(r.id, it) },

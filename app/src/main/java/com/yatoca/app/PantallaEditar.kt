@@ -24,6 +24,7 @@ import java.time.LocalDate
 
 private const val MAX_TITULO = 80
 private val INTERVALO_VALIDO = 5..23 * 60
+private val ESPERA_VALIDA = 1..99 * 60
 
 /** Un punto de partida ya llenado para que casi siempre baste con escribir el nombre y guardar. */
 private fun inicial(c: Categoria, ahora: Long, motor: Motor): Recordatorio {
@@ -41,7 +42,7 @@ private fun inicial(c: Categoria, ahora: Long, motor: Motor): Recordatorio {
 
 @Composable
 fun PantallaEditar(
-    original: Recordatorio?, ahora: Long, motor: Motor,
+    original: Recordatorio?, estado: Estado, ahora: Long, motor: Motor,
     alGuardar: (Recordatorio) -> Unit, alBorrar: () -> Unit, alCerrar: () -> Unit,
 ) {
     var r by remember { mutableStateOf(original) }
@@ -60,7 +61,7 @@ fun PantallaEditar(
                 Titulo("¿Qué no quieres olvidar?")
                 Categoria.entries.forEach { c -> OpcionCategoria(c) { r = inicial(c, ahora, motor) } }
             } else {
-                Formulario(actual, original, ahora, motor, { r = it }, alGuardar)
+                Formulario(actual, original, estado, ahora, motor, { r = it }, alGuardar)
                 if (original != null) TextButton({ confirmarBorrar = true }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                     Text("Borrar recordatorio", color = MaterialTheme.colorScheme.error)
                 }
@@ -70,7 +71,13 @@ fun PantallaEditar(
     if (confirmarBorrar) AlertDialog(
         onDismissRequest = { confirmarBorrar = false },
         title = { Text("¿Borrar «${original?.titulo}»?") },
-        text = { Text("Ya no te avisará. Esto no se puede deshacer.") },
+        text = {
+            val luego = estado.seguidores(original?.id ?: 0).joinToString { "«${it.titulo}»" }
+            Text(
+                "Ya no te avisará. Esto no se puede deshacer." +
+                    if (luego.isEmpty()) "" else " También dejará de sonar lo que va después: $luego.",
+            )
+        },
         confirmButton = { TextButton(alBorrar) { Text("Borrar", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton({ confirmarBorrar = false }) { Text("Conservar") } },
     )
@@ -90,7 +97,7 @@ private fun OpcionCategoria(c: Categoria, alTocar: () -> Unit) = Surface(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Formulario(
-    r: Recordatorio, original: Recordatorio?, ahora: Long, motor: Motor,
+    r: Recordatorio, original: Recordatorio?, estado: Estado, ahora: Long, motor: Motor,
     alCambiar: (Recordatorio) -> Unit, alGuardar: (Recordatorio) -> Unit,
 ) {
     val contexto = LocalContext.current
@@ -108,10 +115,12 @@ private fun Formulario(
 
     Seccion("¿Cada cuándo?")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Repeticion.entries.forEach { op ->
-            Opcion(op.nombre, r.repeticion == op) {
+        // "Desde la última vez" se elige dentro de "Varias veces al día", para no mostrar tantas opciones.
+        (Repeticion.entries - Repeticion.DESDE_LA_ULTIMA).forEach { op ->
+            val elegida = r.repeticion == op || (op == Repeticion.CADA_RATO && r.repeticion == Repeticion.DESDE_LA_ULTIMA)
+            Opcion(op.nombre, elegida) {
                 val fecha = if (op == Repeticion.UNA_VEZ) r.fecha?.takeIf { it >= hoy } ?: hoy else null
-                if (op != r.repeticion) cambiar(r.copy(repeticion = op, fecha = fecha))
+                if (!elegida) cambiar(r.copy(repeticion = op, fecha = fecha))
             }
         }
     }
@@ -141,14 +150,52 @@ private fun Formulario(
             }
             BotonHora("Hora", r.hora) { cambiar(r.copy(hora = it)) }
         }
-        Repeticion.CADA_RATO -> {
-            val exactas = r.horas.isNotEmpty()
+        Repeticion.CADA_RATO, Repeticion.DESDE_LA_ULTIMA -> {
+            val desdeUltima = r.repeticion == Repeticion.DESDE_LA_ULTIMA
+            val exactas = !desdeUltima && r.horas.isNotEmpty()
+            val porRato = r.copy(repeticion = Repeticion.CADA_RATO, fecha = null)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Opcion("Cada cierto tiempo", !exactas) { cambiar(r.copy(horas = emptyList())) }
-                Opcion("A horas exactas", exactas) { if (!exactas) cambiar(r.copy(horas = listOf(8 * 60, 14 * 60, 20 * 60))) }
+                Opcion("Cada cierto tiempo", !desdeUltima && !exactas) { cambiar(porRato.copy(horas = emptyList())) }
+                Opcion("A horas exactas", exactas) { if (!exactas) cambiar(porRato.copy(horas = listOf(8 * 60, 14 * 60, 20 * 60))) }
+                Opcion(if (r.categoria == Categoria.MEDICAMENTO) "Desde que lo tomo" else "Desde que lo hago", desdeUltima) {
+                    if (!desdeUltima) {
+                        val base = inicial(Categoria.TAREA, ahora, motor)
+                        cambiar(
+                            r.copy(
+                                repeticion = Repeticion.DESDE_LA_ULTIMA, fecha = base.fecha, hora = base.hora,
+                                horas = emptyList(), espera = 8 * 60,
+                            ),
+                        )
+                    }
+                }
             }
-            if (exactas) HorasExactas(r.horas) { cambiar(r.copy(horas = it)) }
+            if (desdeUltima) {
+                Text("Cuando toques «Ya lo hice», te vuelvo a avisar después de:", style = MaterialTheme.typography.bodyLarge)
+                CampoTiempo(r.espera) { cambiar(r.copy(espera = it)) }
+                BotonDato("Próxima vez, día", nombreDia(r.fecha ?: hoy, hoy)) {
+                    contexto.elegirDia(r.fecha ?: hoy, hoy) { cambiar(r.copy(fecha = it)) }
+                }
+                BotonHora("Próxima vez, hora", r.hora) { cambiar(r.copy(hora = it)) }
+            } else if (exactas) HorasExactas(r.horas) { cambiar(r.copy(horas = it)) }
             else CadaCiertoTiempo(r, ::cambiar)
+        }
+        Repeticion.TRAS_OTRO -> {
+            val opciones = estado.puedenIrAntesDe(r.id)
+            if (opciones.isEmpty()) {
+                Text("Primero crea y guarda el recordatorio que va antes. Luego vuelve aquí.", style = MaterialTheme.typography.bodyLarge)
+            } else {
+                var abierto by remember { mutableStateOf(false) }
+                Box {
+                    BotonDato("Después de", opciones.find { it.id == r.trasId }?.titulo ?: "Elegir") { abierto = true }
+                    DropdownMenu(abierto, { abierto = false }) {
+                        opciones.forEach { o ->
+                            DropdownMenuItem({ Text(o.titulo) }, { abierto = false; cambiar(r.copy(trasId = o.id)) })
+                        }
+                    }
+                }
+                Text("Cuando toques «Ya lo hice» en ese, espero:", style = MaterialTheme.typography.bodyLarge)
+                CampoTiempo(r.espera) { cambiar(r.copy(espera = it)) }
+            }
         }
         Repeticion.MENSUAL -> {
             var abierto by remember { mutableStateOf(false) }
@@ -170,19 +217,24 @@ private fun Formulario(
     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyLarge) }
     Button(
         {
-            val sinCambioDeHora = original != null && original.mismoHorario(r)
+            val conFecha = r.repeticion == Repeticion.UNA_VEZ || r.repeticion == Repeticion.DESDE_LA_ULTIMA
+            val mismaHora = original != null && original.repeticion == r.repeticion &&
+                original.fecha == r.fecha && original.hora == r.hora
             error = when {
                 r.titulo.isBlank() -> "Escribe qué te recuerdo."
+                r.repeticion == Repeticion.TRAS_OTRO && estado.puedenIrAntesDe(r.id).none { it.id == r.trasId } ->
+                    "Elige después de cuál."
+                r.porEspera && r.espera !in ESPERA_VALIDA -> "Escribe cuánto espero: de 1 minuto a 99 horas."
                 r.repeticion == Repeticion.DIAS && r.dias.isEmpty() -> "Elige al menos un día."
                 r.repeticion == Repeticion.CADA_RATO && r.horas.isEmpty() && r.cadaMinutos !in INTERVALO_VALIDO ->
                     "Escribe cada cuánto: de 5 minutos a 23 horas."
                 r.repeticion == Repeticion.CADA_RATO && r.horas.isEmpty() && r.horaFin <= r.hora -> "«Hasta» debe ser más tarde que la primera vez."
-                r.repeticion == Repeticion.UNA_VEZ && !sinCambioDeHora &&
+                conFecha && !mismaHora &&
                     motor.instante(r.fecha ?: hoy, r.hora) <= ahora -> "Esa hora ya pasó. Elige otra."
                 else -> null
             }
             if (error == null) alGuardar(
-                r.copy(titulo = r.titulo.trim(), cadaMinutos = r.cadaMinutos.takeIf { it in INTERVALO_VALIDO } ?: 120),
+                r.copy(titulo = r.titulo.trim(), cadaMinutos = r.cadaMinutos.takeIf { it in INTERVALO_VALIDO } ?: 120, espera = r.espera.takeIf { it in ESPERA_VALIDA } ?: 15),
             )
         },
         Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 60.dp), shape = RoundedCornerShape(16.dp),
@@ -212,33 +264,15 @@ private fun HorasExactas(horas: List<Int>, alCambiar: (List<Int>) -> Unit) {
 @Composable
 private fun CadaCiertoTiempo(r: Recordatorio, cambiar: (Recordatorio) -> Unit) {
     val contexto = LocalContext.current
-    val enHoras = r.cadaMinutos % 60 == 0
-    var unidad by remember { mutableIntStateOf(if (enHoras) 60 else 1) }
-    var numero by remember { mutableStateOf("${if (enHoras) r.cadaMinutos / 60 else r.cadaMinutos}") }
-    // Vacío o fuera de rango se acepta mientras se escribe; se revisa al guardar.
-    fun poner(n: String, u: Int) {
-        numero = n
-        unidad = u
-        cambiar(r.copy(cadaMinutos = (n.toIntOrNull() ?: 0) * u))
-    }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(15, 30, 60, 120).forEach { m ->
             Opcion("Cada ${cadaCuanto(m)}", r.cadaMinutos == m) {
-                if (m % 60 == 0) poner("${m / 60}", 60) else poner("$m", 1)
+                cambiar(r.copy(cadaMinutos = m))
             }
         }
     }
     Text("O escribe el tuyo:", style = MaterialTheme.typography.bodyLarge)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
-            numero, { poner(it.filter(Char::isDigit).take(3), unidad) }, Modifier.weight(1f),
-            label = { Text("Cada") }, singleLine = true, shape = RoundedCornerShape(16.dp),
-            textStyle = MaterialTheme.typography.titleLarge,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        )
-        Opcion("minutos", unidad == 1) { poner(numero, 1) }
-        Opcion("horas", unidad == 60) { poner(numero, 60) }
-    }
+    CampoTiempo(r.cadaMinutos) { cambiar(r.copy(cadaMinutos = it)) }
     BotonHora("Primera vez", r.hora) { cambiar(r.copy(hora = it)) }
     BotonHora("Hasta", r.horaFin) { cambiar(r.copy(horaFin = it)) }
     if (r.horaFin > r.hora && r.cadaMinutos in INTERVALO_VALIDO) Text(
@@ -249,6 +283,31 @@ private fun CadaCiertoTiempo(r: Recordatorio, cambiar: (Recordatorio) -> Unit) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
+
+/** Un espacio para las horas y otro para los minutos. Vacío cuenta como cero; el límite se revisa al guardar. */
+@Composable
+private fun CampoTiempo(minutos: Int, alCambiar: (Int) -> Unit) {
+    fun leer(h: String, m: String) = (h.toIntOrNull() ?: 0) * 60 + (m.toIntOrNull() ?: 0)
+    var h by remember { mutableStateOf("${minutos / 60}") }
+    var m by remember { mutableStateOf("${minutos % 60}") }
+    // El valor cambió desde fuera (un botón rápido): se reescriben los dos espacios.
+    if (leer(h, m) != minutos) {
+        h = "${minutos / 60}"
+        m = "${minutos % 60}"
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        CampoNumero("Horas", h, Modifier.weight(1f)) { h = it; alCambiar(leer(it, m)) }
+        CampoNumero("Minutos", m, Modifier.weight(1f)) { m = it; alCambiar(leer(h, it)) }
+    }
+}
+
+@Composable
+private fun CampoNumero(etiqueta: String, valor: String, modifier: Modifier, alEscribir: (String) -> Unit) = OutlinedTextField(
+    valor, { alEscribir(it.filter(Char::isDigit).take(2)) }, modifier,
+    label = { Text(etiqueta) }, singleLine = true, shape = RoundedCornerShape(16.dp),
+    textStyle = MaterialTheme.typography.titleLarge,
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+)
 
 @Composable
 fun Opcion(texto: String, elegida: Boolean, alTocar: () -> Unit) = FilterChip(

@@ -137,6 +137,46 @@ class MotorTest {
         assertEquals("2026-01-06T08:00", f(m.hecho(r, t("2026-01-05T21:45")).recordatorio!!.siguienteAviso))
     }
 
+    @Test fun desdeLaUltimaCuentaDesdeLaTomaReal() {
+        var r = rec(Repeticion.DESDE_LA_ULTIMA).copy(fecha = LocalDate.parse("2026-01-05"), espera = 8 * 60)
+        r = m.programar(r, t("2026-01-05T07:00"))
+        r = m.alLlegarLaHora(r, t("2026-01-05T08:00"), a).recordatorio!!
+        assertNull(r.proxima)
+        r = m.hecho(r, t("2026-01-05T08:40")).recordatorio!!
+        assertEquals("2026-01-05T16:40", f(r.siguienteAviso))
+        // Tomada antes de tiempo: vuelve a contar desde ese momento
+        assertEquals("2026-01-06T00:00", f(m.hecho(r, t("2026-01-05T16:00")).recordatorio!!.siguienteAviso))
+        // Saltada: espera otra vez, sin quedarse callada para siempre
+        r = m.alLlegarLaHora(r, t("2026-01-05T16:40"), a).recordatorio!!
+        assertEquals("2026-01-06T00:41", f(m.hoyNo(r, t("2026-01-05T16:41")).recordatorio!!.siguienteAviso))
+        // Viajar no cambia la espera
+        assertEquals(r.proxima, Motor(ZoneId.of("Europe/Madrid")).relojCambiado(r, t("2026-01-05T17:00"), a).proxima)
+    }
+
+    @Test fun trasOtroSoloSuenaCuandoSeHaceElAnterior() {
+        var b = m.programar(rec(Repeticion.TRAS_OTRO).copy(id = 2, trasId = 1, espera = 15), t("2026-01-05T07:00"))
+        assertNull(b.siguienteAviso)
+        assertNull(m.alHacerOtro(b, 9, t("2026-01-05T08:00")).siguienteAviso)
+        b = m.alHacerOtro(b, 1, t("2026-01-05T08:07"))
+        assertEquals("2026-01-05T08:22", f(b.siguienteAviso))
+        b = m.alLlegarLaHora(b, t("2026-01-05T08:22"), a).recordatorio!!
+        assertEquals("2026-01-05T08:27", f(b.siguienteAviso))
+        assertNull(m.hecho(b, t("2026-01-05T08:23")).recordatorio!!.siguienteAviso)
+        assertNull(m.hoyNo(b, t("2026-01-05T08:23")).recordatorio!!.siguienteAviso)
+        assertNull(m.alHacerOtro(m.pausar(b), 1, t("2026-01-05T09:00")).siguienteAviso)
+    }
+
+    @Test fun noSePuedenEncadenarEnCirculo() {
+        val a1 = rec(Repeticion.DIAS)
+        val b = rec(Repeticion.TRAS_OTRO).copy(id = 2, trasId = 1)
+        val c = rec(Repeticion.TRAS_OTRO).copy(id = 3, trasId = 2)
+        val una = rec(Repeticion.UNA_VEZ).copy(id = 4)
+        val e = Estado(listOf(a1, b, c, una))
+        assertEquals(emptyList<Int>(), e.puedenIrAntesDe(1).map { it.id })
+        assertEquals(listOf(1), e.puedenIrAntesDe(2).map { it.id })
+        assertEquals(listOf(1, 2, 3), e.puedenIrAntesDe(0).map { it.id })
+    }
+
     @Test fun hechoPorAdelantadoNoVuelveASonarHoy() {
         val r = m.programar(rec(Repeticion.DIAS), t("2026-01-05T07:00"))
         val h = m.hecho(r, t("2026-01-05T07:30")).recordatorio!!

@@ -270,7 +270,7 @@ class AppTest {
         medicina()
         val viejo = org.json.JSONObject(centro.estado.value.aJson())
         viejo.getJSONObject("ajustes").remove("pantallaCompleta")
-        viejo.getJSONArray("recordatorios").getJSONObject(0).remove("horas")
+        for (campo in listOf("horas", "espera", "trasId", "pospuesto")) viejo.getJSONArray("recordatorios").getJSONObject(0).remove(campo)
         assertEquals(centro.estado.value, Estado.deJson(viejo.toString()))
     }
 
@@ -289,22 +289,85 @@ class AppTest {
     @Test fun intervaloEscritoPorLaPersona() {
         pantalla.onNodeWithContentDescription("Agregar").performClick()
         pantalla.onNodeWithText("Tomar agua").performClick()
-        val cada = pantalla.onNode(hasSetTextAction() and hasText("Cada"))
-        // Vacío, cero o muy corto no se guarda ni rompe la pantalla
-        for (malo in listOf("", "0", "4", "999")) {
-            cada.performScrollTo().performTextReplacement(malo)
-            pantalla.onNodeWithText(if (malo == "999") "horas" else "minutos").performClick()
+        fun escribir(campo: String, n: String) =
+            pantalla.onNode(hasSetTextAction() and hasText(campo)).performScrollTo().performTextReplacement(n)
+        // Vacío, muy corto o muy largo no se guarda ni rompe la pantalla
+        for ((h, m) in listOf("" to "", "0" to "0", "0" to "4", "99" to "0")) {
+            escribir("Horas", h)
+            escribir("Minutos", m)
             pantalla.onNodeWithText("Guardar").performScrollTo().performClick()
             pantalla.onNodeWithText("Escribe cada cuánto", substring = true).assertExists()
         }
-        cada.performScrollTo().performTextReplacement("45")
-        pantalla.onNodeWithText("minutos").performClick()
+        pantalla.onNodeWithText("Cada hora").performScrollTo().performClick()
+        pantalla.onNode(hasSetTextAction() and hasText("Horas")).assertTextContains("1")
+        escribir("Horas", "0")
+        escribir("Minutos", "45")
         foto("10-cada")
         pantalla.onNodeWithText("Guardar").performScrollTo().performClick()
         val r = centro.estado.value.recordatorios.single()
         assertEquals(45, r.cadaMinutos)
         assertEquals(listOf(540, 585, 630), r.horasDelDia.take(3))
         assertEquals("1 h 30 min", cadaCuanto(90))
+    }
+
+    @Test fun pastillaBQuinceMinutosDespuesDeLaA() {
+        medicina()
+        refrescar()
+        pantalla.onNodeWithContentDescription("Agregar").performClick()
+        pantalla.onNodeWithText("Medicamento").performClick()
+        pantalla.onNode(hasSetTextAction()).performTextInput("Pastilla B")
+        pantalla.onNodeWithText("Después de otro").performClick()
+        pantalla.onNodeWithText("Guardar").performScrollTo().performClick()
+        pantalla.onNodeWithText("Elige después de cuál.").assertExists()
+        pantalla.onNodeWithText("Elegir").performScrollTo().performClick()
+        pantalla.onNodeWithText("Pastilla de la presión").performClick()
+        foto("11-despues-de-otro")
+        pantalla.onNodeWithText("Guardar").performScrollTo().performClick()
+        assertEquals(1, centro.estado.value.recordatorios[1].trasId)
+
+        suenaLaAlarma()
+        ahora = hoyA(8, 3)
+        val deshacer = centro.hecho(1)!!
+        assertEquals(hoyA(8, 18), alarmas.peekNextScheduledAlarm()!!.triggerAtMs)
+        deshacer()
+        assertNull("deshacer también cancela la espera", centro.estado.value.recordatorios.first { it.id == 2 }.proxima)
+        centro.hecho(1)
+        assertEquals(centro.estado.value, Estado.deJson(centro.estado.value.aJson()))
+        suenaLaAlarma()
+        assertEquals("Pastilla B", aviso(2)!!.extras.getString(Notification.EXTRA_TITLE))
+        pantalla.onNodeWithText("Todos").performClick()
+        pantalla.onNodeWithText("15 min después de «Pastilla de la presión»").assertExists()
+    }
+
+    @Test fun cambiarLaEsperaMientrasCuentaNoPierdeElAviso() {
+        medicina()
+        centro.guardarRecordatorio(Recordatorio(0, "B", Categoria.MEDICAMENTO, Repeticion.TRAS_OTRO, 0, trasId = 1, espera = 15))
+        centro.hecho(1)
+        fun b() = centro.estado.value.recordatorios.first { it.id == 2 }
+        centro.guardarRecordatorio(b().copy(espera = 20))
+        assertEquals(hoyA(7, 15), b().proxima)
+        // De "después de otro" a diario y de vuelta no arrastra la hora vieja
+        centro.guardarRecordatorio(b().copy(repeticion = Repeticion.DIAS, hora = 9 * 60))
+        assertEquals(hoyA(9, 0), b().proxima)
+        centro.guardarRecordatorio(b().copy(repeticion = Repeticion.TRAS_OTRO))
+        assertNull(b().siguienteAviso)
+    }
+
+    @Test fun laMismaPastillaDesdeQueLaTomo() {
+        pantalla.onNodeWithContentDescription("Agregar").performClick()
+        pantalla.onNodeWithText("Medicamento").performClick()
+        pantalla.onNode(hasSetTextAction()).performTextInput("Antibiótico")
+        pantalla.onNodeWithText("Varias veces al día").performClick()
+        pantalla.onNodeWithText("Desde que lo tomo").performScrollTo().performClick()
+        pantalla.onNode(hasSetTextAction() and hasText("Horas")).performScrollTo().performTextReplacement("6")
+        pantalla.onNode(hasSetTextAction() and hasText("Minutos")).performScrollTo().performTextReplacement("30")
+        foto("12-desde-que-lo-tomo")
+        pantalla.onNodeWithText("Guardar").performScrollTo().performClick()
+        suenaLaAlarma()
+        assertEquals(hoyA(8, 0), ahora)
+        ahora = hoyA(8, 20)
+        centro.hecho(1)
+        assertEquals(hoyA(14, 50), alarmas.peekNextScheduledAlarm()!!.triggerAtMs)
     }
 
     @Test fun cambiarSoloElNombreNoPierdeLoPendiente() {

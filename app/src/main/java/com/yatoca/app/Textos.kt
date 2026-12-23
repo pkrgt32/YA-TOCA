@@ -32,7 +32,14 @@ fun cadaCuanto(minutos: Int) = when {
     else -> "${minutos / 60} h ${minutos % 60} min"
 }
 
-fun Context.describir(r: Recordatorio, hoy: LocalDate): String = when (r.repeticion) {
+/** "15 min", "8 h", "1 h 30 min" */
+fun duracion(minutos: Int) =
+    listOfNotNull("${minutos / 60} h".takeIf { minutos >= 60 }, "${minutos % 60} min".takeIf { minutos % 60 != 0 }).joinToString(" ")
+
+fun Context.describir(r: Recordatorio, hoy: LocalDate, todos: List<Recordatorio>): String = when (r.repeticion) {
+    Repeticion.DESDE_LA_ULTIMA -> "${duracion(r.espera)} después de la última vez"
+    Repeticion.TRAS_OTRO -> todos.find { it.id == r.trasId }?.let { "${duracion(r.espera)} después de «${it.titulo}»" }
+        ?: "No sonará: falta elegir después de cuál"
     Repeticion.UNA_VEZ -> "${nombreDia(r.fecha ?: hoy, hoy)}, ${hora(r.hora)}"
     Repeticion.DIAS -> (if (r.dias.size == 7) "Todos los días" else r.dias.sorted().joinToString { NOMBRES_DIAS[it - 1] }
         .replaceFirstChar { it.uppercase() }) + ", ${hora(r.hora)}"

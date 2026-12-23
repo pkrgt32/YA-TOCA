@@ -25,6 +25,7 @@ class Motor(private val zona: ZoneId) {
         val desde = if (r.saltarHasta <= ahora + 2 * DIA) maxOf(ahora, r.saltarHasta) else ahora
         val hoy = dia(desde)
         val opciones: Sequence<Long> = when (r.repeticion) {
+            Repeticion.DESDE_LA_ULTIMA, Repeticion.TRAS_OTRO -> emptySequence() // la fija la respuesta
             Repeticion.UNA_VEZ -> sequenceOf(instante(requireNotNull(r.fecha), r.hora))
             Repeticion.DIAS -> (0L..7L).asSequence().map(hoy::plusDays)
                 .filter { it.dayOfWeek.value in r.dias }.map { instante(it, r.hora) }
@@ -40,8 +41,9 @@ class Motor(private val zona: ZoneId) {
     /** Deja listo un recordatorio nuevo, editado o reactivado. */
     fun programar(r: Recordatorio, ahora: Long): Recordatorio {
         val limpio = r.copy(activo = true, pendienteDesde = null, insistirEn = null, pospuesto = false, saltarHasta = 0)
-        // Uno de una sola vez que ya pasó se pregunta de inmediato, en vez de perderse.
-        val proxima = if (r.repeticion == Repeticion.UNA_VEZ) instante(requireNotNull(r.fecha), r.hora) else siguiente(limpio, ahora)
+        // Si ya pasó, se pregunta de inmediato en vez de perderse.
+        val conFecha = r.repeticion == Repeticion.UNA_VEZ || r.repeticion == Repeticion.DESDE_LA_ULTIMA
+        val proxima = if (r.repeticion == Repeticion.TRAS_OTRO) null else if (conFecha) instante(requireNotNull(r.fecha), r.hora) else siguiente(limpio, ahora)
         return limpio.copy(proxima = proxima)
     }
 
@@ -82,6 +84,7 @@ class Motor(private val zona: ZoneId) {
         val tocaba = r.pendienteDesde ?: r.proxima ?: return Cambio(r)
         val registro = registro(r, tocaba, Respuesta.HECHO, ahora)
         if (r.repeticion == Repeticion.UNA_VEZ) return Cambio(null, registro)
+        if (r.repeticion == Repeticion.DESDE_LA_ULTIMA) return Cambio(esperar(r, ahora), registro)
         if (r.pendienteDesde != null) {
             // En el pago mensual, el día extra pedido con "Hoy no" ya no hace falta.
             val limpio = sinPendiente(r).copy(fecha = null)
@@ -90,6 +93,16 @@ class Motor(private val zona: ZoneId) {
         val adelantado = r.copy(saltarHasta = tocaba, fecha = null)
         return Cambio(adelantado.copy(proxima = siguiente(adelantado, ahora)), registro)
     }
+
+    /** Vuelve a tocar cuando pase la espera, contada desde [ahora]. */
+    private fun esperar(r: Recordatorio, ahora: Long): Recordatorio {
+        val proxima = ahora + r.espera * MINUTO
+        return sinPendiente(r).copy(proxima = proxima, fecha = dia(proxima), hora = minutoDelDia(proxima))
+    }
+
+    /** Se hizo [hecho]: los que van después de ese empiezan su espera. */
+    fun alHacerOtro(r: Recordatorio, hecho: Int, ahora: Long): Recordatorio =
+        if (r.activo && r.repeticion == Repeticion.TRAS_OTRO && r.trasId == hecho) r.copy(proxima = ahora + r.espera * MINUTO) else r
 
     fun posponer(r: Recordatorio, ahora: Long): Cambio =
         if (r.pendienteDesde == null) Cambio(r) else Cambio(r.copy(insistirEn = ahora + POSPONER_MIN * MINUTO, pospuesto = true))
@@ -104,19 +117,22 @@ class Motor(private val zona: ZoneId) {
         val manana = dia(ahora).plusDays(1)
         val base = sinPendiente(r)
         val nuevo = when (r.repeticion) {
+            Repeticion.DESDE_LA_ULTIMA -> esperar(r, ahora)
+            Repeticion.TRAS_OTRO -> base
             Repeticion.UNA_VEZ -> base.copy(fecha = manana)
             Repeticion.MENSUAL -> base.copy(fecha = manana)
             Repeticion.CADA_RATO if r.saltaSoloEstaVez -> base
             Repeticion.DIAS, Repeticion.CADA_RATO -> base.copy(saltarHasta = instante(manana, 0) - 1)
         }
-        return Cambio(nuevo.copy(proxima = siguiente(nuevo, ahora)), registro)
+        return Cambio(if (r.porEspera) nuevo else nuevo.copy(proxima = siguiente(nuevo, ahora)), registro)
     }
 
     /** Cambió la hora o la zona horaria del teléfono. */
     fun relojCambiado(r: Recordatorio, ahora: Long, ajustes: Ajustes): Recordatorio {
         if (!r.activo) return r
         val proxima = when {
-            r.proxima == null || r.proxima <= ahora -> r.proxima
+            // Una espera es tiempo transcurrido: no cambia con la zona horaria.
+            r.proxima == null || r.proxima <= ahora || r.porEspera -> r.proxima
             r.repeticion == Repeticion.UNA_VEZ -> instante(requireNotNull(r.fecha), r.hora)
             else -> siguiente(r, ahora)
         }

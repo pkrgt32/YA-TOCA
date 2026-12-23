@@ -17,6 +17,10 @@ enum class Repeticion(val nombre: String) {
     CADA_RATO("Varias veces al día"),
     DIAS("Una vez al día"),
     MENSUAL("Cada mes"),
+    /** El mismo, contando [Recordatorio.espera] desde que se contestó. [Recordatorio.fecha] y hora son la próxima vez. */
+    DESDE_LA_ULTIMA("Desde la última vez"),
+    /** Suena [Recordatorio.espera] después de marcar como hecho otro recordatorio. */
+    TRAS_OTRO("Después de otro"),
 }
 
 enum class Respuesta { HECHO, HOY_NO, SIN_RESPUESTA }
@@ -38,6 +42,10 @@ data class Recordatorio(
     val cadaMinutos: Int = 120,
     /** CADA_RATO: si no está vacía, toca justo a estas horas y se ignora el intervalo. */
     val horas: List<Int> = emptyList(),
+    /** DESDE_LA_ULTIMA y TRAS_OTRO: minutos de espera. */
+    val espera: Int = 15,
+    /** TRAS_OTRO: id del recordatorio que va antes. */
+    val trasId: Int = 0,
 
     val activo: Boolean = true,
     /** Próxima vez que toca. */
@@ -56,13 +64,17 @@ data class Recordatorio(
     /** CADA_RATO: todas las horas del día en que toca, en orden. */
     val horasDelDia: List<Int> get() = horas.ifEmpty { (hora..horaFin step cadaMinutos).toList() }
 
+    /** La hora sale de cuándo se contestó, no de un horario fijo. */
+    val porEspera get() = repeticion == Repeticion.DESDE_LA_ULTIMA || repeticion == Repeticion.TRAS_OTRO
+
     /** Saltar el agua es por hoy; saltar una toma de medicamento no debe cancelar las siguientes. */
-    val saltaSoloEstaVez get() = repeticion == Repeticion.CADA_RATO && categoria != Categoria.AGUA
+    val saltaSoloEstaVez get() = porEspera || (repeticion == Repeticion.CADA_RATO && categoria != Categoria.AGUA)
     val textoNo get() = if (saltaSoloEstaVez) "Esta vez no" else "Hoy no"
 
     fun mismoHorario(o: Recordatorio) = repeticion == o.repeticion && hora == o.hora && fecha == o.fecha &&
         dias == o.dias && diaDelMes == o.diaDelMes && horaFin == o.horaFin &&
-        cadaMinutos == o.cadaMinutos && horas == o.horas
+        cadaMinutos == o.cadaMinutos && horas == o.horas &&
+        espera == o.espera && trasId == o.trasId
 }
 
 data class Registro(
@@ -88,6 +100,17 @@ data class Estado(
     val ajustes: Ajustes = Ajustes(),
     val ultimoId: Int = 0,
 ) {
+    /** Los que suenan después de hacer [id]. */
+    fun seguidores(id: Int) = recordatorios.filter { it.activo && it.repeticion == Repeticion.TRAS_OTRO && it.trasId == id }
+
+    /** Los que pueden ir antes de [id]: se repiten y no forman un círculo que nunca empezaría. */
+    fun puedenIrAntesDe(id: Int) = recordatorios.filter { r ->
+        val cadena = generateSequence(r) { x ->
+            if (x.repeticion == Repeticion.TRAS_OTRO) recordatorios.find { it.id == x.trasId } else null
+        }.take(recordatorios.size + 1)
+        r.repeticion != Repeticion.UNA_VEZ && (id == 0 || cadena.none { it.id == id })
+    }
+
     fun aJson(): String = JSONObject().apply {
         put("version", 1)
         put("ultimoId", ultimoId)
@@ -111,6 +134,8 @@ data class Estado(
                 put("horaFin", r.horaFin)
                 put("cadaMinutos", r.cadaMinutos)
                 put("horas", JSONArray(r.horas))
+                put("espera", r.espera)
+                put("trasId", r.trasId)
                 put("activo", r.activo)
                 putOpt("proxima", r.proxima)
                 putOpt("pendienteDesde", r.pendienteDesde)
@@ -157,6 +182,8 @@ data class Estado(
                         horaFin = r.getInt("horaFin"),
                         cadaMinutos = r.getInt("cadaMinutos"),
                         horas = (0 until horas.length()).map(horas::getInt),
+                        espera = r.optInt("espera", 15),
+                        trasId = r.optInt("trasId"),
                         activo = r.getBoolean("activo"),
                         proxima = r.largo("proxima"),
                         pendienteDesde = r.largo("pendienteDesde"),

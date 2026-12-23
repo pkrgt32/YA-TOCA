@@ -75,27 +75,32 @@ class Centro(private val app: Context, var reloj: () -> Long = System::currentTi
             if (antes.pendienteDesde == null) Avisos.quitar(app, id)
             return null
         }
-        val cambio = accion(antes, reloj())
+        val ahora = reloj()
+        val cambio = accion(antes, ahora)
         if (cambio.recordatorio == antes) return null
         Sonido.callar()
         val e = _estado.value
+        val fueHecho = cambio.registro?.respuesta == Respuesta.HECHO
         guardar(
             e.copy(
-                recordatorios = e.recordatorios.mapNotNull { if (it.id == id) cambio.recordatorio else it },
+                recordatorios = e.recordatorios.mapNotNull {
+                    if (it.id == id) cambio.recordatorio else if (fueHecho) motor.alHacerOtro(it, id, ahora) else it
+                },
                 historial = (e.historial + listOfNotNull(cambio.registro)).takeLast(MAX_HISTORIAL),
             ),
         )
         Avisos.quitar(app, id)
         programarAlarma()
-        return { deshacer(antes, cambio.registro) }
+        val siguientes = if (fueHecho) e.seguidores(id) else emptyList()
+        return { deshacer(siguientes + antes, cambio.registro) }
     }
 
     @Synchronized
-    private fun deshacer(antes: Recordatorio, registro: Registro?) {
+    private fun deshacer(antes: List<Recordatorio>, registro: Registro?) {
         val e = _estado.value
         guardar(
             e.copy(
-                recordatorios = e.recordatorios.filter { it.id != antes.id } + antes,
+                recordatorios = e.recordatorios.filter { r -> antes.none { it.id == r.id } } + antes,
                 historial = if (registro == null) e.historial else e.historial - registro,
             ),
         )
@@ -115,7 +120,11 @@ class Centro(private val app: Context, var reloj: () -> Long = System::currentTi
             // Solo cambió el nombre: lo pendiente sigue pendiente.
             anterior.mismoHorario(r) -> reemplazar(anterior.copy(titulo = r.titulo, categoria = r.categoria))
             else -> {
-                reemplazar(motor.programar(r, reloj()))
+                val nuevo = motor.programar(r, reloj())
+                // Si ya estaba contando o preguntando tras el mismo recordatorio, no se pierde esta vez.
+                val sigueContando = r.repeticion == Repeticion.TRAS_OTRO &&
+                    anterior.repeticion == Repeticion.TRAS_OTRO && anterior.trasId == r.trasId
+                reemplazar(if (sigueContando) nuevo.copy(proxima = anterior.proxima ?: anterior.pendienteDesde) else nuevo)
                 Avisos.quitar(app, r.id)
             }
         }
