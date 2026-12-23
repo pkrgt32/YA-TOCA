@@ -14,8 +14,8 @@ enum class Categoria(val nombre: String, val pregunta: String, val ejemplo: Stri
 
 enum class Repeticion(val nombre: String) {
     UNA_VEZ("Una sola vez"),
-    DIAS("Por días"),
     CADA_RATO("Varias veces al día"),
+    DIAS("Una vez al día"),
     MENSUAL("Cada mes"),
 }
 
@@ -36,6 +36,8 @@ data class Recordatorio(
     /** CADA_RATO: desde [hora] hasta [horaFin], cada [cadaMinutos]. */
     val horaFin: Int = 21 * 60,
     val cadaMinutos: Int = 120,
+    /** CADA_RATO: si no está vacía, toca justo a estas horas y se ignora el intervalo. */
+    val horas: List<Int> = emptyList(),
 
     val activo: Boolean = true,
     /** Próxima vez que toca. */
@@ -44,13 +46,23 @@ data class Recordatorio(
     val pendienteDesde: Long? = null,
     /** Cuándo se vuelve a preguntar por la vez pendiente. */
     val insistirEn: Long? = null,
+    /** Se contestó "En 10 min": sigue pendiente, pero no debe reaparecer hasta entonces. */
+    val pospuesto: Boolean = false,
     /** No volver a tocar antes de este momento (se contestó por adelantado o "Hoy no"). */
     val saltarHasta: Long = 0,
 ) {
     val siguienteAviso: Long? get() = if (!activo) null else listOfNotNull(proxima, insistirEn).minOrNull()
 
+    /** CADA_RATO: todas las horas del día en que toca, en orden. */
+    val horasDelDia: List<Int> get() = horas.ifEmpty { (hora..horaFin step cadaMinutos).toList() }
+
+    /** Saltar el agua es por hoy; saltar una toma de medicamento no debe cancelar las siguientes. */
+    val saltaSoloEstaVez get() = repeticion == Repeticion.CADA_RATO && categoria != Categoria.AGUA
+    val textoNo get() = if (saltaSoloEstaVez) "Esta vez no" else "Hoy no"
+
     fun mismoHorario(o: Recordatorio) = repeticion == o.repeticion && hora == o.hora && fecha == o.fecha &&
-        dias == o.dias && diaDelMes == o.diaDelMes && horaFin == o.horaFin && cadaMinutos == o.cadaMinutos
+        dias == o.dias && diaDelMes == o.diaDelMes && horaFin == o.horaFin &&
+        cadaMinutos == o.cadaMinutos && horas == o.horas
 }
 
 data class Registro(
@@ -67,6 +79,7 @@ data class Ajustes(
     val pausaNoche: Boolean = true,
     val duermeDe: Int = 23 * 60,
     val duermeA: Int = 7 * 60,
+    val pantallaCompleta: Boolean = true,
 )
 
 data class Estado(
@@ -83,6 +96,7 @@ data class Estado(
             put("pausaNoche", ajustes.pausaNoche)
             put("duermeDe", ajustes.duermeDe)
             put("duermeA", ajustes.duermeA)
+            put("pantallaCompleta", ajustes.pantallaCompleta)
         })
         put("recordatorios", JSONArray(recordatorios.map { r ->
             JSONObject().apply {
@@ -96,10 +110,12 @@ data class Estado(
                 put("diaDelMes", r.diaDelMes)
                 put("horaFin", r.horaFin)
                 put("cadaMinutos", r.cadaMinutos)
+                put("horas", JSONArray(r.horas))
                 put("activo", r.activo)
                 putOpt("proxima", r.proxima)
                 putOpt("pendienteDesde", r.pendienteDesde)
                 putOpt("insistirEn", r.insistirEn)
+                put("pospuesto", r.pospuesto)
                 put("saltarHasta", r.saltarHasta)
             }
         }))
@@ -123,9 +139,12 @@ data class Estado(
                 ultimoId = j.getInt("ultimoId"),
                 ajustes = Ajustes(
                     a.getInt("insistirCada"), a.getBoolean("pausaNoche"), a.getInt("duermeDe"), a.getInt("duermeA"),
+                    // Los datos guardados por la versión 1.0 no traen este campo ni "horas".
+                    a.optBoolean("pantallaCompleta", true),
                 ),
                 recordatorios = j.getJSONArray("recordatorios").objetos().map { r ->
                     val dias = r.getJSONArray("dias")
+                    val horas = r.optJSONArray("horas") ?: JSONArray()
                     Recordatorio(
                         id = r.getInt("id"),
                         titulo = r.getString("titulo"),
@@ -137,10 +156,12 @@ data class Estado(
                         diaDelMes = r.getInt("diaDelMes"),
                         horaFin = r.getInt("horaFin"),
                         cadaMinutos = r.getInt("cadaMinutos"),
+                        horas = (0 until horas.length()).map(horas::getInt),
                         activo = r.getBoolean("activo"),
                         proxima = r.largo("proxima"),
                         pendienteDesde = r.largo("pendienteDesde"),
                         insistirEn = r.largo("insistirEn"),
+                        pospuesto = r.optBoolean("pospuesto"),
                         saltarHasta = r.getLong("saltarHasta"),
                     )
                 },

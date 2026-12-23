@@ -140,20 +140,13 @@ private fun Formulario(
             BotonHora("Hora", r.hora) { cambiar(r.copy(hora = it)) }
         }
         Repeticion.CADA_RATO -> {
+            val exactas = r.horas.isNotEmpty()
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(30, 60, 120, 180, 240, 360, 480, 720).forEach { m ->
-                    Opcion("Cada ${cadaCuanto(m)}", r.cadaMinutos == m) { cambiar(r.copy(cadaMinutos = m)) }
-                }
+                Opcion("Cada cierto tiempo", !exactas) { cambiar(r.copy(horas = emptyList())) }
+                Opcion("A horas exactas", exactas) { if (!exactas) cambiar(r.copy(horas = listOf(8 * 60, 14 * 60, 20 * 60))) }
             }
-            BotonHora("Primera vez", r.hora) { cambiar(r.copy(hora = it)) }
-            BotonHora("Hasta", r.horaFin) { cambiar(r.copy(horaFin = it)) }
-            if (r.horaFin > r.hora) Text(
-                "Sonará a las " + (r.hora..r.horaFin step r.cadaMinutos).toList().let { veces ->
-                    if (veces.size <= 8) veces.joinToString { contexto.hora(it) }
-                    else veces.take(3).joinToString { contexto.hora(it) } + "… (${veces.size} veces al día)"
-                },
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (exactas) HorasExactas(r.horas) { cambiar(r.copy(horas = it)) }
+            else CadaCiertoTiempo(r, ::cambiar)
         }
         Repeticion.MENSUAL -> {
             var abierto by remember { mutableStateOf(false) }
@@ -179,7 +172,7 @@ private fun Formulario(
             error = when {
                 r.titulo.isBlank() -> "Escribe qué te recuerdo."
                 r.repeticion == Repeticion.DIAS && r.dias.isEmpty() -> "Elige al menos un día."
-                r.repeticion == Repeticion.CADA_RATO && r.horaFin <= r.hora -> "«Hasta» debe ser más tarde que la primera vez."
+                r.repeticion == Repeticion.CADA_RATO && r.horas.isEmpty() && r.horaFin <= r.hora -> "«Hasta» debe ser más tarde que la primera vez."
                 r.repeticion == Repeticion.UNA_VEZ && !sinCambioDeHora &&
                     motor.instante(r.fecha ?: hoy, r.hora) <= ahora -> "Esa hora ya pasó. Elige otra."
                 else -> null
@@ -188,6 +181,45 @@ private fun Formulario(
         },
         Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 60.dp), shape = RoundedCornerShape(16.dp),
     ) { Text("Guardar", style = MaterialTheme.typography.titleMedium) }
+}
+
+@Composable
+private fun HorasExactas(horas: List<Int>, alCambiar: (List<Int>) -> Unit) {
+    val contexto = LocalContext.current
+    horas.forEachIndexed { i, h ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                BotonHora("${i + 1}.ª vez", h) { nueva -> alCambiar((horas - h + nueva).distinct().sorted()) }
+            }
+            if (horas.size > 1) IconButton({ alCambiar(horas - h) }) {
+                Icon(painterResource(R.drawable.ic_cerrar), "Quitar ${contexto.hora(h)}")
+            }
+        }
+    }
+    OutlinedButton(
+        { contexto.elegirHora(minOf(horas.last() + 60, 23 * 60)) { alCambiar((horas + it).distinct().sorted()) } },
+        Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(16.dp),
+    ) { Text("Agregar otra hora") }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CadaCiertoTiempo(r: Recordatorio, cambiar: (Recordatorio) -> Unit) {
+    val contexto = LocalContext.current
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(30, 60, 120, 180, 240, 360, 480, 720).forEach { m ->
+            Opcion("Cada ${cadaCuanto(m)}", r.cadaMinutos == m) { cambiar(r.copy(cadaMinutos = m)) }
+        }
+    }
+    BotonHora("Primera vez", r.hora) { cambiar(r.copy(hora = it)) }
+    BotonHora("Hasta", r.horaFin) { cambiar(r.copy(horaFin = it)) }
+    if (r.horaFin > r.hora) Text(
+        "Sonará a las " + r.horasDelDia.let { veces ->
+            if (veces.size <= 8) veces.joinToString { contexto.hora(it) }
+            else veces.take(3).joinToString { contexto.hora(it) } + "… (${veces.size} veces al día)"
+        },
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
@@ -213,12 +245,12 @@ fun BotonDato(etiqueta: String, valor: String, alTocar: () -> Unit) = Surface(
 @Composable
 fun BotonHora(etiqueta: String, minuto: Int, alElegir: (Int) -> Unit) {
     val contexto = LocalContext.current
-    BotonDato(etiqueta, contexto.hora(minuto)) {
-        TimePickerDialog(
-            contexto, { _, h, m -> alElegir(h * 60 + m) }, minuto / 60, minuto % 60, DateFormat.is24HourFormat(contexto),
-        ).show()
-    }
+    BotonDato(etiqueta, contexto.hora(minuto)) { contexto.elegirHora(minuto, alElegir) }
 }
+
+private fun Context.elegirHora(minuto: Int, alElegir: (Int) -> Unit) = TimePickerDialog(
+    this, { _, h, m -> alElegir(h * 60 + m) }, minuto / 60, minuto % 60, DateFormat.is24HourFormat(this),
+).show()
 
 private fun Context.elegirDia(dia: LocalDate, hoy: LocalDate, alElegir: (LocalDate) -> Unit) = DatePickerDialog(
     this, { _, a, m, d -> alElegir(LocalDate.of(a, m + 1, d)) }, dia.year, dia.monthValue - 1, dia.dayOfMonth,

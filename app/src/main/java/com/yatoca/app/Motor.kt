@@ -29,7 +29,7 @@ class Motor(private val zona: ZoneId) {
             Repeticion.DIAS -> (0L..7L).asSequence().map(hoy::plusDays)
                 .filter { it.dayOfWeek.value in r.dias }.map { instante(it, r.hora) }
             Repeticion.CADA_RATO -> (0L..1L).asSequence().map(hoy::plusDays)
-                .flatMap { d -> (r.hora..r.horaFin step r.cadaMinutos).asSequence().map { instante(d, it) } }
+                .flatMap { d -> r.horasDelDia.asSequence().map { instante(d, it) } }
             Repeticion.MENSUAL -> (0L..1L).asSequence().map { YearMonth.from(hoy).plusMonths(it) }
                 .map { instante(it.atDay(minOf(r.diaDelMes, it.lengthOfMonth())), r.hora) }
                 .plus(listOfNotNull(r.fecha).map { instante(it, r.hora) })
@@ -39,13 +39,13 @@ class Motor(private val zona: ZoneId) {
 
     /** Deja listo un recordatorio nuevo, editado o reactivado. */
     fun programar(r: Recordatorio, ahora: Long): Recordatorio {
-        val limpio = r.copy(activo = true, pendienteDesde = null, insistirEn = null, saltarHasta = 0)
+        val limpio = r.copy(activo = true, pendienteDesde = null, insistirEn = null, pospuesto = false, saltarHasta = 0)
         // Uno de una sola vez que ya pasó se pregunta de inmediato, en vez de perderse.
         val proxima = if (r.repeticion == Repeticion.UNA_VEZ) instante(requireNotNull(r.fecha), r.hora) else siguiente(limpio, ahora)
         return limpio.copy(proxima = proxima)
     }
 
-    fun pausar(r: Recordatorio) = r.copy(activo = false, proxima = null, pendienteDesde = null, insistirEn = null)
+    fun pausar(r: Recordatorio) = sinPendiente(r).copy(activo = false, proxima = null)
 
     /** Se llama cuando llega la hora de avisar. Si todavía no toca nada, no cambia nada. */
     fun alLlegarLaHora(r: Recordatorio, ahora: Long, ajustes: Ajustes): Cambio {
@@ -65,14 +65,14 @@ class Motor(private val zona: ZoneId) {
                 return Cambio(sinPendiente(nuevo), registro(r, ultima, Respuesta.SIN_RESPUESTA, ahora))
             }
             val perdida = r.pendienteDesde?.let { registro(r, it, Respuesta.SIN_RESPUESTA, ahora) }
-            return Cambio(nuevo.copy(insistirEn = cuandoInsistir(nuevo, ahora, ajustes)), perdida, avisar = true)
+            return Cambio(nuevo.copy(insistirEn = cuandoInsistir(nuevo, ahora, ajustes), pospuesto = false), perdida, avisar = true)
         }
         val insistir = r.insistirEn
         if (r.pendienteDesde != null && insistir != null && insistir <= ahora) {
             if (caduco(r, ahora)) {
                 return Cambio(sinPendiente(r), registro(r, r.pendienteDesde, Respuesta.SIN_RESPUESTA, ahora))
             }
-            return Cambio(r.copy(insistirEn = cuandoInsistir(r, ahora, ajustes)), avisar = true)
+            return Cambio(r.copy(insistirEn = cuandoInsistir(r, ahora, ajustes), pospuesto = false), avisar = true)
         }
         return Cambio(r)
     }
@@ -92,11 +92,11 @@ class Motor(private val zona: ZoneId) {
     }
 
     fun posponer(r: Recordatorio, ahora: Long): Cambio =
-        if (r.pendienteDesde == null) Cambio(r) else Cambio(r.copy(insistirEn = ahora + POSPONER_MIN * MINUTO))
+        if (r.pendienteDesde == null) Cambio(r) else Cambio(r.copy(insistirEn = ahora + POSPONER_MIN * MINUTO, pospuesto = true))
 
     /**
      * "Hoy no". Lo que no se repite pronto (una sola vez, pago mensual) se vuelve a preguntar mañana para que
-     * no se olvide; lo demás sigue en su próximo día.
+     * no se olvide; un medicamento de varias tomas solo salta esta; lo demás sigue en su próximo día.
      */
     fun hoyNo(r: Recordatorio, ahora: Long): Cambio {
         val tocaba = r.pendienteDesde ?: return Cambio(r)
@@ -106,6 +106,7 @@ class Motor(private val zona: ZoneId) {
         val nuevo = when (r.repeticion) {
             Repeticion.UNA_VEZ -> base.copy(fecha = manana)
             Repeticion.MENSUAL -> base.copy(fecha = manana)
+            Repeticion.CADA_RATO if r.saltaSoloEstaVez -> base
             Repeticion.DIAS, Repeticion.CADA_RATO -> base.copy(saltarHasta = instante(manana, 0) - 1)
         }
         return Cambio(nuevo.copy(proxima = siguiente(nuevo, ahora)), registro)
@@ -123,13 +124,13 @@ class Motor(private val zona: ZoneId) {
         return r.copy(proxima = proxima, insistirEn = insistir)
     }
 
-    private fun sinPendiente(r: Recordatorio) = r.copy(pendienteDesde = null, insistirEn = null)
+    private fun sinPendiente(r: Recordatorio) = r.copy(pendienteDesde = null, insistirEn = null, pospuesto = false)
 
     /** El agua de las 9 de la noche ya no se pregunta a medianoche. */
     private fun caduco(r: Recordatorio, ahora: Long): Boolean {
         val desde = r.pendienteDesde ?: return false
-        return r.repeticion == Repeticion.CADA_RATO &&
-            ahora > maxOf(instante(dia(desde), r.horaFin), desde) + GRACIA_MIN * MINUTO
+        return r.repeticion == Repeticion.CADA_RATO && r.categoria == Categoria.AGUA &&
+            ahora > maxOf(instante(dia(desde), r.horasDelDia.last()), desde) + GRACIA_MIN * MINUTO
     }
 
     private fun cuandoInsistir(r: Recordatorio, ahora: Long, a: Ajustes): Long {

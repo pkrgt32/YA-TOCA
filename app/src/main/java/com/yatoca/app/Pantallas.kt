@@ -46,7 +46,7 @@ fun AppYaToca(centro: Centro) {
 
     fun actualizar() {
         ahora = centro.reloj()
-        problemas = Avisos.problemas(contexto)
+        problemas = Avisos.problemas(contexto, centro.estado.value.ajustes)
     }
     LifecycleResumeEffect(Unit) {
         Avisos.crearCanal(contexto)
@@ -110,12 +110,17 @@ fun AppYaToca(centro: Centro) {
                     alPosponer = { r -> responder("Te pregunto en 10 minutos") { centro.posponer(r.id) } },
                     alHoyNo = { r ->
                         val manana = r.repeticion == Repeticion.UNA_VEZ || r.repeticion == Repeticion.MENSUAL
-                        responder(if (manana) "Te pregunto mañana" else "Hoy ya no te pregunto") { centro.hoyNo(r.id) }
+                        val mensaje = when {
+                            manana -> "Te pregunto mañana"
+                            r.saltaSoloEstaVez -> "Te pregunto la próxima vez"
+                            else -> "Hoy ya no te pregunto"
+                        }
+                        responder(mensaje) { centro.hoyNo(r.id) }
                     },
                     alArreglado = ::actualizar,
                 )
                 Pestana.TODOS -> PantallaTodos(estado, ahora, centro.motor, { editando = it.id }, centro::activar)
-                Pestana.AJUSTES -> PantallaAjustes(estado.ajustes, problemas, centro::cambiarAjustes, ::actualizar)
+                Pestana.AJUSTES -> PantallaAjustes(estado.ajustes, problemas, { centro.cambiarAjustes(it); actualizar() }, ::actualizar)
             }
         }
     }
@@ -188,8 +193,9 @@ private fun PantallaHoy(
 private fun nombreDiaLargo(hoy: java.time.LocalDate) = nombreDia(hoy, hoy.minusDays(10))
 
 @Composable
-private fun TarjetaPendiente(
+fun TarjetaPendiente(
     r: Recordatorio, ahora: Long, alHecho: () -> Unit, alPosponer: () -> Unit, alHoyNo: () -> Unit,
+    activa: Boolean = true,
 ) {
     val colores = MaterialTheme.colorScheme
     Surface(color = colores.tertiaryContainer, contentColor = colores.onTertiaryContainer, shape = RoundedCornerShape(24.dp)) {
@@ -204,7 +210,7 @@ private fun TarjetaPendiente(
             Text(r.categoria.pregunta, style = MaterialTheme.typography.bodyLarge)
             Spacer(Modifier.height(16.dp))
             Button(
-                alHecho, Modifier.fillMaxWidth().heightIn(min = 60.dp), shape = RoundedCornerShape(16.dp),
+                { if (activa) alHecho() }, Modifier.fillMaxWidth().heightIn(min = 60.dp), shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(colores.onTertiaryContainer, colores.tertiaryContainer),
             ) { Text("Ya lo hice", style = MaterialTheme.typography.titleMedium) }
             Spacer(Modifier.height(8.dp))
@@ -212,8 +218,8 @@ private fun TarjetaPendiente(
                 val color = ButtonDefaults.outlinedButtonColors(contentColor = colores.onTertiaryContainer)
                 val borde = androidx.compose.foundation.BorderStroke(1.dp, colores.onTertiaryContainer)
                 val mod = Modifier.weight(1f).heightIn(min = 52.dp)
-                OutlinedButton(alPosponer, mod, shape = RoundedCornerShape(16.dp), colors = color, border = borde) { Text("En 10 min") }
-                OutlinedButton(alHoyNo, mod, shape = RoundedCornerShape(16.dp), colors = color, border = borde) { Text("Hoy no") }
+                OutlinedButton({ if (activa) alPosponer() }, mod, shape = RoundedCornerShape(16.dp), colors = color, border = borde) { Text("En 10 min") }
+                OutlinedButton({ if (activa) alHoyNo() }, mod, shape = RoundedCornerShape(16.dp), colors = color, border = borde) { Text(r.textoNo) }
             }
         }
     }

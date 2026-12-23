@@ -35,7 +35,7 @@ fun Context.describir(r: Recordatorio, hoy: LocalDate): String = when (r.repetic
     Repeticion.UNA_VEZ -> "${nombreDia(r.fecha ?: hoy, hoy)}, ${hora(r.hora)}"
     Repeticion.DIAS -> (if (r.dias.size == 7) "Todos los días" else r.dias.sorted().joinToString { NOMBRES_DIAS[it - 1] }
         .replaceFirstChar { it.uppercase() }) + ", ${hora(r.hora)}"
-    Repeticion.CADA_RATO -> "Cada ${cadaCuanto(r.cadaMinutos)}, de ${hora(r.hora)} a ${hora(r.horaFin)}"
+    Repeticion.CADA_RATO -> if (r.horas.isNotEmpty()) "Todos los días, " + r.horas.joinToString { hora(it) } else "Cada ${cadaCuanto(r.cadaMinutos)}, de ${hora(r.hora)} a ${hora(r.horaFin)}"
     Repeticion.MENSUAL -> "El día ${r.diaDelMes} de cada mes, ${hora(r.hora)}"
 }
 

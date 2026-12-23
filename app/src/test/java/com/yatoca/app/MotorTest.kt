@@ -33,7 +33,7 @@ class MotorTest {
     }
 
     @Test fun cadaRatoDentroDelHorario() {
-        val r = rec(Repeticion.CADA_RATO, 9 * 60)
+        val r = rec(Repeticion.CADA_RATO, 9 * 60).copy(categoria = Categoria.AGUA)
         assertEquals("2026-01-05T11:00", f(m.siguiente(r, t("2026-01-05T09:00"))))
         assertEquals("2026-01-06T09:00", f(m.siguiente(r, t("2026-01-05T21:00"))))
     }
@@ -92,7 +92,7 @@ class MotorTest {
     }
 
     @Test fun elAguaNoSePreguntaDeMadrugada() {
-        val r = m.programar(rec(Repeticion.CADA_RATO, 9 * 60), t("2026-01-05T20:00"))
+        val r = m.programar(rec(Repeticion.CADA_RATO, 9 * 60).copy(categoria = Categoria.AGUA), t("2026-01-05T20:00"))
         var x = m.alLlegarLaHora(r, t("2026-01-05T21:00"), a)
         assertTrue(x.avisar)
         x = m.alLlegarLaHora(x.recordatorio!!, t("2026-01-05T21:35"), a)
@@ -118,9 +118,23 @@ class MotorTest {
     }
 
     @Test fun hoyNoEnAguaCallaElRestoDelDia() {
-        var r = m.programar(rec(Repeticion.CADA_RATO, 9 * 60), t("2026-01-05T08:00"))
+        var r = m.programar(rec(Repeticion.CADA_RATO, 9 * 60).copy(categoria = Categoria.AGUA), t("2026-01-05T08:00"))
         r = m.alLlegarLaHora(r, t("2026-01-05T09:00"), a).recordatorio!!
         assertEquals("2026-01-06T09:00", f(m.hoyNo(r, t("2026-01-05T09:01")).recordatorio!!.siguienteAviso))
+    }
+
+    @Test fun horasExactasDeMedicamento() {
+        var r = rec(Repeticion.CADA_RATO).copy(categoria = Categoria.MEDICAMENTO, horas = listOf(8 * 60, 14 * 60 + 30, 21 * 60))
+        r = m.programar(r, t("2026-01-05T08:00"))
+        assertEquals("2026-01-05T14:30", f(r.siguienteAviso))
+        r = m.alLlegarLaHora(r, t("2026-01-05T14:30"), a).recordatorio!!
+        // Saltar una toma no cancela las demás
+        r = m.hoyNo(r, t("2026-01-05T14:31")).recordatorio!!
+        assertEquals("2026-01-05T21:00", f(r.siguienteAviso))
+        r = m.alLlegarLaHora(r, t("2026-01-05T21:00"), a).recordatorio!!
+        // La última toma del día no caduca como el agua
+        assertTrue(m.alLlegarLaHora(r, t("2026-01-05T21:40"), a).avisar)
+        assertEquals("2026-01-06T08:00", f(m.hecho(r, t("2026-01-05T21:45")).recordatorio!!.siguienteAviso))
     }
 
     @Test fun hechoPorAdelantadoNoVuelveASonarHoy() {

@@ -37,6 +37,19 @@ fun PantallaAjustes(a: Ajustes, problemas: List<Avisos.Problema>, alCambiar: (Aj
             ) { Text("Probar el sonido") }
         }
         item {
+            Seccion("Pantalla completa")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "El aviso cubre la pantalla estés haciendo lo que estés haciendo, también con el teléfono bloqueado.",
+                    Modifier.weight(1f).padding(end = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Switch(
+                    a.pantallaCompleta, { alCambiar(a.copy(pantallaCompleta = it)) },
+                    Modifier.semantics { contentDescription = "Aviso a pantalla completa" },
+                )
+            }
+        }
+        item {
             Seccion("Si no contesto, vuelve a preguntar")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(3, 5, 10, 15).forEach { m ->
@@ -93,6 +106,10 @@ fun TarjetaProblema(p: Avisos.Problema, alArreglado: () -> Unit) {
             Triple("Los avisos están apagados", "Sin este permiso no puedo recordarte nada.", "Activar avisos")
         Avisos.Problema.SIN_ALARMA_EXACTA ->
             Triple("Los avisos pueden llegar tarde", "Falta el permiso de alarmas y recordatorios.", "Dar permiso")
+        Avisos.Problema.SIN_PONER_ENCIMA ->
+            Triple("Que cubra toda la pantalla", "Busca Ya Toca y permite «Mostrar sobre otras apps». Se puede apagar en Ajustes.", "Dar permiso")
+        Avisos.Problema.SIN_PANTALLA_BLOQUEADA ->
+            Triple("Que cubra la pantalla bloqueada", "Permite las notificaciones de pantalla completa.", "Dar permiso")
         Avisos.Problema.NO_MOLESTAR ->
             Triple("Que suene en No molestar", "En la lista que se abre, busca Ya Toca y actívala.", "Dar permiso")
         Avisos.Problema.SILENCIO_TOTAL ->
@@ -112,6 +129,12 @@ fun TarjetaProblema(p: Avisos.Problema, alArreglado: () -> Unit) {
                         ) pedir.launch(Manifest.permission.POST_NOTIFICATIONS) else contexto.abrir(ajustesApp)
                     Avisos.Problema.SIN_ALARMA_EXACTA -> if (Build.VERSION.SDK_INT >= 31) contexto.abrir(
                         Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${contexto.packageName}")),
+                    )
+                    Avisos.Problema.SIN_PONER_ENCIMA -> contexto.abrir(
+                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${contexto.packageName}")),
+                    )
+                    Avisos.Problema.SIN_PANTALLA_BLOQUEADA -> if (Build.VERSION.SDK_INT >= 34) contexto.abrir(
+                        Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${contexto.packageName}")),
                     )
                     Avisos.Problema.NO_MOLESTAR -> contexto.abrir(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
                     Avisos.Problema.SILENCIO_TOTAL -> contexto.abrir(Intent("android.settings.ZEN_MODE_SETTINGS"))

@@ -11,11 +11,13 @@ y cosas por hacer, y **vuelve a preguntar hasta que contestes**.
 - «Hoy no» en pagos mensuales y cosas de una sola vez significa «pregúntame mañana», para que no se pierdan.
 - Lo que se repite varias veces al día, como el agua, deja de preguntar 30 minutos después de la última hora del día.
 - Muestra a qué hora hiciste cada cosa hoy, para no dudar si ya tomaste la pastilla.
+- Cubre toda la pantalla aunque uses otra app o el teléfono esté bloqueado (se apaga en Ajustes).
+- «Varias veces al día» puede ser cada cierto tiempo o a horas exactas.
 - Funciona sin internet y sin cuenta. Los datos no salen del teléfono.
 
 ## Sonido en No molestar
 
-Suena con el volumen de **alarma**, así que se oye con el teléfono en silencio y en No molestar. Android no deja
+La app reproduce su propio sonido con el volumen de **alarma**, como un despertador, así que se oye con el teléfono en silencio y en No molestar. Android no deja
 que ninguna app suene en «silencio total» ni si las alarmas están excluidas de No molestar; la app lo detecta y avisa.
 
 ## Para programadores

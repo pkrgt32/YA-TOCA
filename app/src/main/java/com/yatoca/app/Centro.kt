@@ -42,9 +42,10 @@ class Centro(private val app: Context, var reloj: () -> Long = System::currentTi
         guardar(e.conCambios(cambios))
         for (c in cambios) {
             val r = c.recordatorio ?: continue
-            if (c.avisar) Avisos.mostrar(app, r)
+            if (c.avisar) Avisos.mostrar(app, r, e.ajustes.pantallaCompleta)
             else if (c.registro != null) Avisos.quitar(app, r.id)
         }
+        if (cambios.any { it.avisar }) Avisos.sonar(app)
         programarAlarma()
     }
 
@@ -76,6 +77,7 @@ class Centro(private val app: Context, var reloj: () -> Long = System::currentTi
         }
         val cambio = accion(antes, reloj())
         if (cambio.recordatorio == antes) return null
+        Sonido.callar()
         val e = _estado.value
         guardar(
             e.copy(
@@ -214,6 +216,9 @@ class Receptor : BroadcastReceiver() {
             Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> centro.relojCambiado()
             else -> centro.revisar()
         }
+        // Mantiene despierto el teléfono hasta que termine de sonar.
+        val espera = goAsync() ?: return
+        Sonido.cuandoTermine { espera.finish() }
     }
 
     companion object {

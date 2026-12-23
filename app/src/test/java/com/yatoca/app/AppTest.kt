@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaPlayer
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
@@ -114,15 +116,15 @@ class AppTest {
 
     @Test fun canalSuenaComoAlarmaYPasaNoMolestar() {
         assertFalse(gestor.getNotificationChannel(Avisos.CANAL).canBypassDnd())
-        assertTrue(Avisos.Problema.NO_MOLESTAR in Avisos.problemas(app))
+        assertTrue(Avisos.Problema.NO_MOLESTAR in Avisos.problemas(app, Ajustes()))
         shadowOf(gestor).setNotificationPolicyAccessGranted(true)
         // El Android simulado no actualiza canales ya creados, así que se revisa lo que la app le pide.
         val canal = Avisos.canal(app)
-        assertEquals(AudioAttributes.USAGE_ALARM, canal.audioAttributes.usage)
+        assertNull("el sonido lo pone la app", canal.sound)
         assertTrue(canal.canBypassDnd())
-        assertFalse(Avisos.Problema.NO_MOLESTAR in Avisos.problemas(app))
+        assertFalse(Avisos.Problema.NO_MOLESTAR in Avisos.problemas(app, Ajustes()))
         gestor.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)
-        assertTrue(Avisos.Problema.SILENCIO_TOTAL in Avisos.problemas(app))
+        assertTrue(Avisos.Problema.SILENCIO_TOTAL in Avisos.problemas(app, Ajustes()))
     }
 
     @Test fun crearDesdeLaPantalla() {
@@ -188,6 +190,102 @@ class AppTest {
         assertEquals(3, centro.estado.value.recordatorios.size)
     }
 
+    @Test fun pantallaCompletaCubreYSeCierraAlContestar() {
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true)
+        val sombra = shadowOf(app as android.app.Application)
+        medicina()
+        while (sombra.nextStartedActivity != null) { /* vaciar */ }
+        suenaLaAlarma()
+        assertEquals(AlarmaActivity::class.java.name, sombra.nextStartedActivity.component!!.className)
+        assertNotNull(aviso(1)!!.fullScreenIntent)
+
+        androidx.test.core.app.ActivityScenario.launch(AlarmaActivity::class.java).use { alarma ->
+            // La pantalla principal sigue detrás: se busca el botón de la que tiene el título "Ya toca".
+            fun boton(texto: String) = pantalla.onNode(hasText(texto) and hasAnyAncestor(hasAnyDescendant(hasText("Ya toca"))))
+            pantalla.waitForIdle()
+            alarma.onActivity { assertFalse(it.isFinishing); it.window.decorView.captureRoboImage("build/fotos/7-pantalla-completa.png") }
+            pantalla.mainClock.advanceTimeBy(2_000)
+            boton("Ya lo hice").performClick()
+            pantalla.waitForIdle()
+            assertNull(centro.estado.value.recordatorios[0].pendienteDesde)
+            alarma.onActivity { assertTrue(it.isFinishing) }
+        }
+    }
+
+    @Test fun enModoSilenciosoSuenaComoAlarmaYSeCallaAlContestar() {
+        val sombras = mutableListOf<org.robolectric.shadows.ShadowMediaPlayer>()
+        org.robolectric.shadows.ShadowMediaPlayer.setMediaInfoProvider { org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(4_600, 0) }
+        org.robolectric.shadows.ShadowMediaPlayer.setCreateListener { _: MediaPlayer, s -> sombras += s }
+        app.getSystemService(AudioManager::class.java).ringerMode = AudioManager.RINGER_MODE_SILENT
+        medicina()
+        suenaLaAlarma()
+        assertEquals(1, sombras.size)
+        assertEquals(org.robolectric.shadows.ShadowMediaPlayer.State.STARTED, sombras[0].state)
+        assertEquals(AudioAttributes.USAGE_ALARM, Sonido.atributos.usage)
+        tocar(aviso(1)!!, "Ya lo hice")
+        assertEquals(org.robolectric.shadows.ShadowMediaPlayer.State.END, sombras[0].state)
+    }
+
+    @Test fun toqueAccidentalAlAparecerNoCuenta() {
+        medicina()
+        suenaLaAlarma()
+        pantalla.mainClock.autoAdvance = false
+        androidx.test.core.app.ActivityScenario.launch(AlarmaActivity::class.java).use {
+            pantalla.mainClock.advanceTimeBy(300)
+            pantalla.onNode(hasText("Ya lo hice") and hasAnyAncestor(hasAnyDescendant(hasText("Ya toca")))).performClick()
+            pantalla.mainClock.advanceTimeBy(100)
+            assertNotNull(centro.estado.value.recordatorios[0].pendienteDesde)
+        }
+    }
+
+    @Test fun loPospuestoNoReapareceCuandoSuenaOtraCosa() {
+        medicina()
+        suenaLaAlarma()
+        centro.posponer(1)
+        assertTrue(centro.estado.value.recordatorios[0].pospuesto)
+        androidx.test.core.app.ActivityScenario.launch(AlarmaActivity::class.java).use {
+            pantalla.waitForIdle()
+            it.onActivity { a -> assertTrue(a.isFinishing) }
+        }
+        suenaLaAlarma()
+        assertFalse(centro.estado.value.recordatorios[0].pospuesto)
+    }
+
+    @Test fun pantallaCompletaSePuedeApagar() {
+        org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true)
+        pantalla.onNodeWithText("Ajustes").performClick()
+        pantalla.onNode(hasScrollAction()).performScrollToNode(hasContentDescription("Aviso a pantalla completa"))
+        pantalla.onNodeWithContentDescription("Aviso a pantalla completa").performClick()
+        assertFalse(centro.estado.value.ajustes.pantallaCompleta)
+        val sombra = shadowOf(app as android.app.Application)
+        medicina()
+        while (sombra.nextStartedActivity != null) { /* vaciar */ }
+        suenaLaAlarma()
+        assertNull(sombra.nextStartedActivity)
+        assertNull(aviso(1)!!.fullScreenIntent)
+        assertFalse(Avisos.Problema.SIN_PONER_ENCIMA in Avisos.problemas(app, centro.estado.value.ajustes))
+    }
+
+    @Test fun leeDatosDeLaVersionAnterior() {
+        medicina()
+        val viejo = org.json.JSONObject(centro.estado.value.aJson())
+        viejo.getJSONObject("ajustes").remove("pantallaCompleta")
+        viejo.getJSONArray("recordatorios").getJSONObject(0).remove("horas")
+        assertEquals(centro.estado.value, Estado.deJson(viejo.toString()))
+    }
+
+    @Test fun horasExactasDesdeLaPantalla() {
+        pantalla.onNodeWithContentDescription("Agregar").performClick()
+        pantalla.onNodeWithText("Medicamento").performClick()
+        pantalla.onNode(hasSetTextAction()).performTextInput("Antibiótico")
+        pantalla.onNodeWithText("Varias veces al día").performClick()
+        pantalla.onNodeWithText("A horas exactas").performScrollTo().performClick()
+        foto("8-horas-exactas")
+        pantalla.onAllNodesWithContentDescription("Quitar", substring = true)[1].performScrollTo().performClick()
+        pantalla.onNodeWithText("Guardar").performScrollTo().performClick()
+        assertEquals(listOf(8 * 60, 20 * 60), centro.estado.value.recordatorios.single().horas)
+    }
+
     @Test fun cambiarSoloElNombreNoPierdeLoPendiente() {
         medicina()
         suenaLaAlarma()
@@ -199,7 +297,9 @@ class AppTest {
     @Test @Config(qualifiers = "+night") fun ajustes() {
         pantalla.onNodeWithText("Ajustes").performClick()
         foto("6-ajustes-noche")
-        pantalla.onNodeWithText("Cada 3 min").performScrollTo().performClick()
+        pantalla.onNode(hasScrollAction()).performScrollToNode(hasText("Cada 3 min"))
+        foto("9-ajustes-abajo")
+        pantalla.onNodeWithText("Cada 3 min").performClick()
         assertEquals(3, centro.estado.value.ajustes.insistirCada)
     }
 }
