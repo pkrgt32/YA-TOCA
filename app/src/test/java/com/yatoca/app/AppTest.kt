@@ -226,6 +226,47 @@ class AppTest {
         assertEquals(org.robolectric.shadows.ShadowMediaPlayer.State.END, sombras[0].state)
     }
 
+    @Test fun elegirSonido() {
+        org.robolectric.shadows.ShadowMediaPlayer.setMediaInfoProvider { org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(4_600, 0) }
+        pantalla.onNodeWithText("Ajustes").performClick()
+        val lista = pantalla.onNode(hasScrollAction())
+        lista.performScrollToNode(hasText("Probar un aviso"))
+        foto("13-sonido")
+        pantalla.onNodeWithText("Gotas").performClick()
+        assertEquals(Tono.GOTAS, centro.estado.value.ajustes.tono)
+        centro.cambiarAjustes(centro.estado.value.ajustes.copy(sonidoPropio = "Mi canción"))
+        assertEquals(centro.estado.value, Estado.deJson(centro.estado.value.aJson()))
+        pantalla.waitForIdle()
+        pantalla.onNodeWithText("Mío: Mi canción").assertExists()
+        pantalla.onNodeWithText("Suave").performClick()
+        assertNull(centro.estado.value.ajustes.sonidoPropio)
+    }
+
+    @Test fun audioPropioSeCopiaYSiFallaSuenaElDeLaApp() {
+        val propio = File(app.filesDir, "sonido_propio")
+        org.robolectric.shadows.ShadowMediaPlayer.setMediaInfoProvider { org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(4_600, 0) }
+        fun uri(n: String, datos: ByteArray) = android.net.Uri.parse("content://audios/$n").also {
+            shadowOf(app.contentResolver).registerInputStream(it, datos.inputStream())
+        }
+        assertTrue(Sonido.guardarPropio(app, uri("a", ByteArray(100) { 7 })))
+        assertEquals(100L, propio.length())
+        // Demasiado grande: se rechaza y se conserva el anterior
+        assertFalse(Sonido.guardarPropio(app, uri("b", ByteArray(31 * 1024 * 1024))))
+        assertEquals(100L, propio.length())
+        assertFalse(File(app.filesDir, "sonido_nuevo").exists())
+
+        // El archivo propio no se puede abrir: debe sonar el de la app
+        org.robolectric.shadows.ShadowMediaPlayer.addException(
+            org.robolectric.shadows.util.DataSource.toDataSource(propio.path), java.io.IOException("dañado"),
+        )
+        val sombras = mutableListOf<org.robolectric.shadows.ShadowMediaPlayer>()
+        org.robolectric.shadows.ShadowMediaPlayer.setCreateListener { _: MediaPlayer, s -> sombras += s }
+        Sonido.tocar(app, Ajustes(sonidoPropio = "x"))
+        assertEquals(1, sombras.count { it.state == org.robolectric.shadows.ShadowMediaPlayer.State.STARTED })
+        assertNotEquals(propio.path, sombras.first { it.state == org.robolectric.shadows.ShadowMediaPlayer.State.STARTED }.dataSource.toString())
+        Sonido.callar()
+    }
+
     @Test fun toqueAccidentalAlAparecerNoCuenta() {
         medicina()
         suenaLaAlarma()
@@ -269,7 +310,7 @@ class AppTest {
     @Test fun leeDatosDeLaVersionAnterior() {
         medicina()
         val viejo = org.json.JSONObject(centro.estado.value.aJson())
-        viejo.getJSONObject("ajustes").remove("pantallaCompleta")
+        viejo.getJSONObject("ajustes").run { remove("pantallaCompleta"); remove("tono") }
         for (campo in listOf("horas", "espera", "trasId", "pospuesto")) viejo.getJSONArray("recordatorios").getJSONObject(0).remove(campo)
         assertEquals(centro.estado.value, Estado.deJson(viejo.toString()))
     }

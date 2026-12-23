@@ -15,6 +15,7 @@ y cosas por hacer, y **vuelve a preguntar hasta que contestes**.
 - «Varias veces al día» puede ser cada cierto tiempo (el que escribas, desde 5 minutos) o a horas exactas.
 - **Después de otro:** al marcar la pastilla A como hecha, avisa de la B tras la espera que elijas (por ejemplo, 15 min).
 - **Desde que lo tomo:** cuenta la espera desde la hora real en que contestaste, no desde una hora fija.
+- Seis sonidos para elegir, los tonos del teléfono o un audio propio.
 - Funciona sin internet y sin cuenta. Los datos no salen del teléfono.
 
 ## Sonido en No molestar

@@ -6,9 +6,12 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -16,13 +19,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.IntentCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -31,10 +39,11 @@ fun PantallaAjustes(a: Ajustes, problemas: List<Avisos.Problema>, alCambiar: (Aj
     LazyColumn(contentPadding = MARGEN_LISTA, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Titulo("Ajustes") }
         items(problemas, key = { it }) { TarjetaProblema(it, alArreglado) }
+        item { ElegirSonido(a, alCambiar) }
         item {
             OutlinedButton(
-                { Avisos.probar(contexto) }, Modifier.fillMaxWidth().heightIn(min = 56.dp), shape = RoundedCornerShape(16.dp),
-            ) { Text("Probar el sonido") }
+                { Avisos.probar(contexto, a) }, Modifier.fillMaxWidth().heightIn(min = 56.dp), shape = RoundedCornerShape(16.dp),
+            ) { Text("Probar un aviso") }
         }
         item {
             Seccion("Pantalla completa")
@@ -87,6 +96,74 @@ fun PantallaAjustes(a: Ajustes, problemas: List<Avisos.Problema>, alCambiar: (Aj
             )
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ElegirSonido(a: Ajustes, alCambiar: (Ajustes) -> Unit) {
+    val contexto = LocalContext.current
+    val alcance = rememberCoroutineScope()
+    val actuales by rememberUpdatedState(a)
+    var error by remember { mutableStateOf(false) }
+
+    fun usar(nuevo: Ajustes) {
+        error = false
+        alCambiar(nuevo)
+        Sonido.tocar(contexto, nuevo)
+    }
+    fun ponerPropio(uri: Uri, nombre: () -> String?) {
+        alcance.launch {
+            val titulo = withContext(Dispatchers.IO) {
+                if (Sonido.guardarPropio(contexto, uri)) runCatching(nombre).getOrNull() ?: "Mi sonido" else null
+            }
+            if (titulo != null) usar(actuales.copy(sonidoPropio = titulo)) else error = true
+        }
+    }
+    val archivo = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) ponerPropio(uri) {
+            contexto.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0)?.substringBeforeLast('.') else null
+            }
+        }
+    }
+    val delTelefono = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val uri = r.data?.let { IntentCompat.getParcelableExtra(it, RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java) }
+        if (uri != null) ponerPropio(uri) { RingtoneManager.getRingtone(contexto, uri)?.getTitle(contexto) }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Seccion("Sonido")
+        Text("Toca uno para oírlo y usarlo.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Tono.entries.forEach { t ->
+                Opcion(t.nombre, a.sonidoPropio == null && a.tono == t) { usar(a.copy(tono = t, sonidoPropio = null)) }
+            }
+            a.sonidoPropio?.let { Opcion("Mío: $it", true) { usar(a) } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val mod = Modifier.weight(1f).heightIn(min = 56.dp)
+            OutlinedButton({
+                contexto.siExiste {
+                    delTelefono.launch(
+                        Intent(RingtoneManager.ACTION_RINGTONE_PICKER)
+                            .putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALL)
+                            .putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false),
+                    )
+                }
+            }, mod, shape = RoundedCornerShape(16.dp)) { Text("Tonos del teléfono", textAlign = TextAlign.Center) }
+            OutlinedButton({ contexto.siExiste { archivo.launch("audio/*") } }, mod, shape = RoundedCornerShape(16.dp)) {
+                Text("Poner mi audio", textAlign = TextAlign.Center)
+            }
+        }
+        if (error) Text("No pude usar ese audio. Prueba con otro, de menos de 30 MB.", color = MaterialTheme.colorScheme.error)
+        Text("Un audio largo suena solo los primeros 15 segundos.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+private fun Context.siExiste(accion: () -> Unit) = try {
+    accion()
+} catch (e: ActivityNotFoundException) {
+    Toast.makeText(this, "Tu teléfono no tiene una app para elegir audios", Toast.LENGTH_LONG).show()
 }
 
 @Composable

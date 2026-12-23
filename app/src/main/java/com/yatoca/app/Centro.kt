@@ -45,7 +45,7 @@ class Centro(private val app: Context, var reloj: () -> Long = System::currentTi
             if (c.avisar) Avisos.mostrar(app, r, e.ajustes.pantallaCompleta)
             else if (c.registro != null) Avisos.quitar(app, r.id)
         }
-        if (cambios.any { it.avisar }) Avisos.sonar(app)
+        if (cambios.any { it.avisar }) Avisos.sonar(app, e.ajustes)
         programarAlarma()
     }
 

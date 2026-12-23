@@ -68,18 +68,18 @@ object Avisos {
         if (gestor(c).areNotificationsEnabled() && Settings.canDrawOverlays(c)) c.startActivity(intentoAlarma(c))
     }
 
-    fun probar(c: Context) {
+    fun probar(c: Context, ajustes: Ajustes) {
         publicar(
             c, ID_PRUEBA,
             base(c).setContentTitle("Así sonará").setContentText("Si lo oíste, todo está listo.").setAutoCancel(true).build(),
         )
-        sonar(c)
+        sonar(c, ajustes)
     }
 
     /** No suena si la persona apagó los avisos de la app. */
-    fun sonar(c: Context) {
+    fun sonar(c: Context, ajustes: Ajustes) {
         val canal = gestor(c).getNotificationChannel(CANAL)
-        if (gestor(c).areNotificationsEnabled() && canal?.importance != NotificationManager.IMPORTANCE_NONE) Sonido.tocar(c)
+        if (gestor(c).areNotificationsEnabled() && canal?.importance != NotificationManager.IMPORTANCE_NONE) Sonido.tocar(c, ajustes)
     }
 
     fun quitar(c: Context, id: Int) = gestor(c).cancel(id)

@@ -86,12 +86,24 @@ data class Registro(
     val cuando: Long,
 )
 
+enum class Tono(val nombre: String, val recurso: Int) {
+    MARIMBA("Marimba", R.raw.tono_marimba),
+    CAMPANA("Campana", R.raw.tono_campana),
+    CAJA_MUSICAL("Caja musical", R.raw.tono_caja_musical),
+    GOTAS("Gotas", R.raw.tono_gotas),
+    SUAVE("Suave", R.raw.tono_suave),
+    DESPERTADOR("Despertador", R.raw.tono_despertador),
+}
+
 data class Ajustes(
     val insistirCada: Int = 5,
     val pausaNoche: Boolean = true,
     val duermeDe: Int = 23 * 60,
     val duermeA: Int = 7 * 60,
     val pantallaCompleta: Boolean = true,
+    val tono: Tono = Tono.MARIMBA,
+    /** Nombre del sonido que puso la persona; si no es null, se usa en lugar de [tono]. */
+    val sonidoPropio: String? = null,
 )
 
 data class Estado(
@@ -120,6 +132,8 @@ data class Estado(
             put("duermeDe", ajustes.duermeDe)
             put("duermeA", ajustes.duermeA)
             put("pantallaCompleta", ajustes.pantallaCompleta)
+            put("tono", ajustes.tono.name)
+            putOpt("sonidoPropio", ajustes.sonidoPropio)
         })
         put("recordatorios", JSONArray(recordatorios.map { r ->
             JSONObject().apply {
@@ -164,8 +178,10 @@ data class Estado(
                 ultimoId = j.getInt("ultimoId"),
                 ajustes = Ajustes(
                     a.getInt("insistirCada"), a.getBoolean("pausaNoche"), a.getInt("duermeDe"), a.getInt("duermeA"),
-                    // Los datos guardados por la versión 1.0 no traen este campo ni "horas".
+                    // Los datos de versiones anteriores no traen todos los campos.
                     a.optBoolean("pantallaCompleta", true),
+                    Tono.entries.find { it.name == a.optString("tono") } ?: Tono.MARIMBA,
+                    if (a.has("sonidoPropio")) a.getString("sonidoPropio") else null,
                 ),
                 recordatorios = j.getJSONArray("recordatorios").objetos().map { r ->
                     val dias = r.getJSONArray("dias")
