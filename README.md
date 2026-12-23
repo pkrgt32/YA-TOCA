@@ -1,1 +1,42 @@
-# YA-TOCA
+# Ya Toca
+
+App de Android con recordatorios para personas con TDAH. Avisa de medicamentos, pagos, compras, tomar agua
+y cosas por hacer, y **vuelve a preguntar hasta que contestes**.
+
+## Cómo funciona
+
+- Al tocar la hora suena y pregunta «¿Ya lo hiciste?», con tres botones: **Ya lo hice**, **En 10 min** y **Hoy no**.
+- Si no contestas, insiste cada 5 minutos (se puede cambiar) y, tras una hora, cada 15.
+- De noche descansa lo que lleve más de una hora sin respuesta y vuelve al despertar (se puede apagar).
+- «Hoy no» en pagos mensuales y cosas de una sola vez significa «pregúntame mañana», para que no se pierdan.
+- Lo que se repite varias veces al día, como el agua, deja de preguntar 30 minutos después de la última hora del día.
+- Muestra a qué hora hiciste cada cosa hoy, para no dudar si ya tomaste la pastilla.
+- Funciona sin internet y sin cuenta. Los datos no salen del teléfono.
+
+## Sonido en No molestar
+
+Suena con el volumen de **alarma**, así que se oye con el teléfono en silencio y en No molestar. Android no deja
+que ninguna app suene en «silencio total» ni si las alarmas están excluidas de No molestar; la app lo detecta y avisa.
+
+## Para programadores
+
+Kotlin y Jetpack Compose. Requiere JDK 17 o posterior y el SDK de Android 36.
+
+```bash
+./gradlew testDebugUnitTest
+```
+
+```bash
+./gradlew assembleDebug
+```
+
+El APK queda en `app/build/outputs/apk/debug/`.
+
+| Archivo | Qué hace |
+|---|---|
+| `Motor.kt` | Reglas de cuándo toca y cuándo insistir, sin depender de Android |
+| `Centro.kt` | Guarda los datos y programa la siguiente alarma |
+| `Avisos.kt` | Notificación, sonido y revisión de permisos |
+| `Pantalla*.kt` | Pantallas |
+
+`app/prueba.keystore` firma solo las versiones de prueba. La llave de Google Play se crea aparte y **no** se guarda aquí.

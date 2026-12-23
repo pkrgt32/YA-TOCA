@@ -1,0 +1,159 @@
+package com.yatoca.app
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+
+enum class Categoria(val nombre: String, val pregunta: String, val ejemplo: String, val icono: Int) {
+    MEDICAMENTO("Medicamento", "¿Ya lo tomaste?", "Pastilla de la presión", R.drawable.ic_medicamento),
+    PAGO("Pago", "¿Ya lo pagaste?", "Pagar la luz", R.drawable.ic_pago),
+    AGUA("Tomar agua", "¿Ya tomaste agua?", "Tomar agua", R.drawable.ic_agua),
+    COMPRA("Compra", "¿Ya lo compraste?", "Comprar leche", R.drawable.ic_compra),
+    TAREA("Algo que hacer", "¿Ya lo hiciste?", "Llamar al doctor", R.drawable.ic_tarea),
+}
+
+enum class Repeticion(val nombre: String) {
+    UNA_VEZ("Una sola vez"),
+    DIAS("Por días"),
+    CADA_RATO("Varias veces al día"),
+    MENSUAL("Cada mes"),
+}
+
+enum class Respuesta { HECHO, HOY_NO, SIN_RESPUESTA }
+
+/** Las horas se guardan como minutos desde la medianoche; los instantes, en milisegundos. */
+data class Recordatorio(
+    val id: Int,
+    val titulo: String,
+    val categoria: Categoria,
+    val repeticion: Repeticion,
+    val hora: Int,
+    /** UNA_VEZ: el día. MENSUAL: un día extra, cuando se contestó "Hoy no". */
+    val fecha: LocalDate? = null,
+    /** 1 = lunes … 7 = domingo. */
+    val dias: Set<Int> = (1..7).toSet(),
+    val diaDelMes: Int = 1,
+    /** CADA_RATO: desde [hora] hasta [horaFin], cada [cadaMinutos]. */
+    val horaFin: Int = 21 * 60,
+    val cadaMinutos: Int = 120,
+
+    val activo: Boolean = true,
+    /** Próxima vez que toca. */
+    val proxima: Long? = null,
+    /** Vez que ya sonó y sigue sin respuesta. */
+    val pendienteDesde: Long? = null,
+    /** Cuándo se vuelve a preguntar por la vez pendiente. */
+    val insistirEn: Long? = null,
+    /** No volver a tocar antes de este momento (se contestó por adelantado o "Hoy no"). */
+    val saltarHasta: Long = 0,
+) {
+    val siguienteAviso: Long? get() = if (!activo) null else listOfNotNull(proxima, insistirEn).minOrNull()
+
+    fun mismoHorario(o: Recordatorio) = repeticion == o.repeticion && hora == o.hora && fecha == o.fecha &&
+        dias == o.dias && diaDelMes == o.diaDelMes && horaFin == o.horaFin && cadaMinutos == o.cadaMinutos
+}
+
+data class Registro(
+    val recordatorioId: Int,
+    val titulo: String,
+    val categoria: Categoria,
+    val tocaba: Long,
+    val respuesta: Respuesta,
+    val cuando: Long,
+)
+
+data class Ajustes(
+    val insistirCada: Int = 5,
+    val pausaNoche: Boolean = true,
+    val duermeDe: Int = 23 * 60,
+    val duermeA: Int = 7 * 60,
+)
+
+data class Estado(
+    val recordatorios: List<Recordatorio> = emptyList(),
+    val historial: List<Registro> = emptyList(),
+    val ajustes: Ajustes = Ajustes(),
+    val ultimoId: Int = 0,
+) {
+    fun aJson(): String = JSONObject().apply {
+        put("version", 1)
+        put("ultimoId", ultimoId)
+        put("ajustes", JSONObject().apply {
+            put("insistirCada", ajustes.insistirCada)
+            put("pausaNoche", ajustes.pausaNoche)
+            put("duermeDe", ajustes.duermeDe)
+            put("duermeA", ajustes.duermeA)
+        })
+        put("recordatorios", JSONArray(recordatorios.map { r ->
+            JSONObject().apply {
+                put("id", r.id)
+                put("titulo", r.titulo)
+                put("categoria", r.categoria.name)
+                put("repeticion", r.repeticion.name)
+                put("hora", r.hora)
+                putOpt("fecha", r.fecha?.toString())
+                put("dias", JSONArray(r.dias.sorted()))
+                put("diaDelMes", r.diaDelMes)
+                put("horaFin", r.horaFin)
+                put("cadaMinutos", r.cadaMinutos)
+                put("activo", r.activo)
+                putOpt("proxima", r.proxima)
+                putOpt("pendienteDesde", r.pendienteDesde)
+                putOpt("insistirEn", r.insistirEn)
+                put("saltarHasta", r.saltarHasta)
+            }
+        }))
+        put("historial", JSONArray(historial.map { h ->
+            JSONObject().apply {
+                put("id", h.recordatorioId)
+                put("titulo", h.titulo)
+                put("categoria", h.categoria.name)
+                put("tocaba", h.tocaba)
+                put("respuesta", h.respuesta.name)
+                put("cuando", h.cuando)
+            }
+        }))
+    }.toString()
+
+    companion object {
+        fun deJson(texto: String): Estado {
+            val j = JSONObject(texto)
+            val a = j.getJSONObject("ajustes")
+            return Estado(
+                ultimoId = j.getInt("ultimoId"),
+                ajustes = Ajustes(
+                    a.getInt("insistirCada"), a.getBoolean("pausaNoche"), a.getInt("duermeDe"), a.getInt("duermeA"),
+                ),
+                recordatorios = j.getJSONArray("recordatorios").objetos().map { r ->
+                    val dias = r.getJSONArray("dias")
+                    Recordatorio(
+                        id = r.getInt("id"),
+                        titulo = r.getString("titulo"),
+                        categoria = Categoria.valueOf(r.getString("categoria")),
+                        repeticion = Repeticion.valueOf(r.getString("repeticion")),
+                        hora = r.getInt("hora"),
+                        fecha = if (r.has("fecha")) LocalDate.parse(r.getString("fecha")) else null,
+                        dias = (0 until dias.length()).map(dias::getInt).toSet(),
+                        diaDelMes = r.getInt("diaDelMes"),
+                        horaFin = r.getInt("horaFin"),
+                        cadaMinutos = r.getInt("cadaMinutos"),
+                        activo = r.getBoolean("activo"),
+                        proxima = r.largo("proxima"),
+                        pendienteDesde = r.largo("pendienteDesde"),
+                        insistirEn = r.largo("insistirEn"),
+                        saltarHasta = r.getLong("saltarHasta"),
+                    )
+                },
+                historial = j.getJSONArray("historial").objetos().map { h ->
+                    Registro(
+                        h.getInt("id"), h.getString("titulo"), Categoria.valueOf(h.getString("categoria")),
+                        h.getLong("tocaba"), Respuesta.valueOf(h.getString("respuesta")), h.getLong("cuando"),
+                    )
+                },
+            )
+        }
+
+        private fun JSONArray.objetos() = (0 until length()).map(::getJSONObject)
+        private fun JSONObject.largo(clave: String) = if (has(clave)) getLong(clave) else null
+    }
+}

@@ -1,0 +1,284 @@
+package com.yatoca.app
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private enum class Pestana(val nombre: String, val icono: Int) {
+    HOY("Hoy", R.drawable.ic_hecho), TODOS("Todos", R.drawable.ic_lista), AJUSTES("Ajustes", R.drawable.ic_ajustes)
+}
+
+private const val CERRADO = -1
+private const val NUEVO = 0
+
+@Composable
+fun AppYaToca(centro: Centro) {
+    val contexto = LocalContext.current
+    val estado by centro.estado.collectAsStateWithLifecycle()
+    var pestana by rememberSaveable { mutableStateOf(Pestana.HOY) }
+    var editando by rememberSaveable { mutableIntStateOf(CERRADO) }
+    var ahora by remember { mutableLongStateOf(centro.reloj()) }
+    var problemas by remember { mutableStateOf(emptyList<Avisos.Problema>()) }
+    val mensajes = remember { SnackbarHostState() }
+    val alcance = rememberCoroutineScope()
+
+    fun actualizar() {
+        ahora = centro.reloj()
+        problemas = Avisos.problemas(contexto)
+    }
+    LifecycleResumeEffect(Unit) {
+        Avisos.crearCanal(contexto)
+        centro.revisar()
+        actualizar()
+        val reloj = alcance.launch { while (true) { delay(15_000); actualizar() } }
+        onPauseOrDispose { reloj.cancel() }
+    }
+
+    fun responder(mensaje: String, accion: () -> (() -> Unit)?) {
+        val deshacer = accion()
+        actualizar()
+        if (deshacer == null) return
+        alcance.launch {
+            mensajes.currentSnackbarData?.dismiss()
+            if (mensajes.showSnackbar(mensaje, "Deshacer", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
+                deshacer()
+            }
+        }
+    }
+
+    if (editando != CERRADO) {
+        val original = estado.recordatorios.find { it.id == editando }
+        BackHandler { editando = CERRADO }
+        PantallaEditar(
+            original, ahora, centro.motor,
+            alGuardar = { centro.guardarRecordatorio(it); actualizar(); editando = CERRADO },
+            alBorrar = { centro.borrar(editando); editando = CERRADO },
+            alCerrar = { editando = CERRADO },
+        )
+        return
+    }
+
+    BackHandler(pestana != Pestana.HOY) { pestana = Pestana.HOY }
+    Scaffold(
+        snackbarHost = { SnackbarHost(mensajes) },
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                Pestana.entries.forEach { p ->
+                    NavigationBarItem(
+                        selected = pestana == p, onClick = { pestana = p },
+                        icon = { Icon(painterResource(p.icono), null) }, label = { Text(p.nombre) },
+                    )
+                }
+            }
+        },
+        floatingActionButton = {
+            if (pestana != Pestana.AJUSTES) ExtendedFloatingActionButton(
+                onClick = { editando = NUEVO },
+                containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+                icon = { Icon(painterResource(R.drawable.ic_mas), null) }, text = { Text("Agregar") },
+            )
+        },
+    ) { margen ->
+        Box(Modifier.padding(margen).fillMaxSize()) {
+            when (pestana) {
+                Pestana.HOY -> PantallaHoy(
+                    estado, ahora, centro.motor, problemas,
+                    alHecho = { r -> responder("Listo: ${r.titulo}") { centro.hecho(r.id) } },
+                    alPosponer = { r -> responder("Te pregunto en 10 minutos") { centro.posponer(r.id) } },
+                    alHoyNo = { r ->
+                        val manana = r.repeticion == Repeticion.UNA_VEZ || r.repeticion == Repeticion.MENSUAL
+                        responder(if (manana) "Te pregunto mañana" else "Hoy ya no te pregunto") { centro.hoyNo(r.id) }
+                    },
+                    alArreglado = ::actualizar,
+                )
+                Pestana.TODOS -> PantallaTodos(estado, ahora, centro.motor, { editando = it.id }, centro::activar)
+                Pestana.AJUSTES -> PantallaAjustes(estado.ajustes, problemas, centro::cambiarAjustes, ::actualizar)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PantallaHoy(
+    estado: Estado, ahora: Long, motor: Motor, problemas: List<Avisos.Problema>,
+    alHecho: (Recordatorio) -> Unit, alPosponer: (Recordatorio) -> Unit, alHoyNo: (Recordatorio) -> Unit,
+    alArreglado: () -> Unit,
+) {
+    val contexto = LocalContext.current
+    val hoy = motor.dia(ahora)
+    val pendientes = estado.recordatorios.filter { it.pendienteDesde != null }.sortedBy { it.pendienteDesde }
+    val luego = estado.recordatorios
+        .filter { it.pendienteDesde == null && it.proxima != null && motor.dia(it.proxima) == hoy }.sortedBy { it.proxima }
+    val hechos = estado.historial.filter { it.respuesta == Respuesta.HECHO && motor.dia(it.cuando) == hoy }
+        .groupBy { it.recordatorioId }.values.sortedByDescending { it.last().cuando }
+
+    LazyColumn(contentPadding = MARGEN_LISTA, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Titulo(nombreDiaLargo(hoy)) }
+        items(problemas, key = { "p$it" }) { TarjetaProblema(it, alArreglado) }
+
+        items(pendientes, key = { "r${it.id}" }) { r ->
+            TarjetaPendiente(r, ahora, { alHecho(r) }, { alPosponer(r) }, { alHoyNo(r) })
+        }
+        if (pendientes.isEmpty()) item {
+            Tarjeta {
+                Column(Modifier.padding(20.dp)) {
+                    if (estado.recordatorios.isEmpty() && hechos.isEmpty()) {
+                        Text("Aún no hay recordatorios", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Toca «Agregar» y elige qué no quieres olvidar.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text("Nada pendiente ahora", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (luego.isEmpty()) "Por hoy no toca nada más." else "Te aviso cuando toque lo siguiente.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        if (luego.isNotEmpty()) {
+            item { Seccion("Más tarde") }
+            items(luego, key = { "r${it.id}" }) { r ->
+                Fila(r.categoria, r.titulo, contexto.hora(motor.minutoDelDia(r.proxima!!))) {
+                    TextButton(onClick = { alHecho(r) }) { Text("Ya lo hice") }
+                }
+            }
+        }
+        if (hechos.isNotEmpty()) {
+            item { Seccion("Ya hiciste hoy") }
+            items(hechos, key = { "h${it.last().recordatorioId}" }) { veces ->
+                val ultima = veces.last()
+                val hora = contexto.hora(motor.minutoDelDia(ultima.cuando))
+                Fila(ultima.categoria, ultima.titulo, if (veces.size == 1) "Hecho, $hora" else "${veces.size} veces, la última $hora") {
+                    Icon(
+                        painterResource(R.drawable.ic_hecho), null,
+                        Modifier.padding(end = 12.dp), tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun nombreDiaLargo(hoy: java.time.LocalDate) = nombreDia(hoy, hoy.minusDays(10))
+
+@Composable
+private fun TarjetaPendiente(
+    r: Recordatorio, ahora: Long, alHecho: () -> Unit, alPosponer: () -> Unit, alHoyNo: () -> Unit,
+) {
+    val colores = MaterialTheme.colorScheme
+    Surface(color = colores.tertiaryContainer, contentColor = colores.onTertiaryContainer, shape = RoundedCornerShape(24.dp)) {
+        Column(Modifier.fillMaxWidth().padding(20.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(r.categoria.icono), null, Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Tocaba ${haceCuanto(r.pendienteDesde ?: ahora, ahora)}")
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(r.titulo, style = MaterialTheme.typography.headlineMedium)
+            Text(r.categoria.pregunta, style = MaterialTheme.typography.bodyLarge)
+            Spacer(Modifier.height(16.dp))
+            Button(
+                alHecho, Modifier.fillMaxWidth().heightIn(min = 60.dp), shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(colores.onTertiaryContainer, colores.tertiaryContainer),
+            ) { Text("Ya lo hice", style = MaterialTheme.typography.titleMedium) }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val color = ButtonDefaults.outlinedButtonColors(contentColor = colores.onTertiaryContainer)
+                val borde = androidx.compose.foundation.BorderStroke(1.dp, colores.onTertiaryContainer)
+                val mod = Modifier.weight(1f).heightIn(min = 52.dp)
+                OutlinedButton(alPosponer, mod, shape = RoundedCornerShape(16.dp), colors = color, border = borde) { Text("En 10 min") }
+                OutlinedButton(alHoyNo, mod, shape = RoundedCornerShape(16.dp), colors = color, border = borde) { Text("Hoy no") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PantallaTodos(
+    estado: Estado, ahora: Long, motor: Motor, alAbrir: (Recordatorio) -> Unit, alActivar: (Int, Boolean) -> Unit,
+) {
+    val contexto = LocalContext.current
+    val hoy = motor.dia(ahora)
+    LazyColumn(contentPadding = MARGEN_LISTA, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Titulo("Todos los recordatorios") }
+        if (estado.recordatorios.isEmpty()) item { Text("Aquí aparecerán los que agregues.") }
+        Categoria.entries.forEach { c ->
+            val grupo = estado.recordatorios.filter { it.categoria == c }.sortedBy { it.titulo.lowercase() }
+            items(grupo, key = { it.id }) { r ->
+                val detalle = contexto.describir(r, hoy)
+                Fila(c, r.titulo, if (r.activo) detalle else "En pausa. $detalle", { alAbrir(r) }) {
+                    Switch(
+                        r.activo, { alActivar(r.id, it) },
+                        Modifier.padding(end = 12.dp).semantics { contentDescription = "Activar ${r.titulo}" },
+                    )
+                }
+            }
+        }
+    }
+}
+
+// Piezas compartidas
+
+val MARGEN_LISTA = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp)
+
+@Composable
+fun Titulo(texto: String) = Text(
+    texto, Modifier.padding(vertical = 8.dp).semantics { heading() }, style = MaterialTheme.typography.headlineMedium,
+)
+
+@Composable
+fun Seccion(texto: String) = Text(
+    texto, Modifier.padding(top = 12.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium,
+)
+
+@Composable
+fun Tarjeta(modifier: Modifier = Modifier, contenido: @Composable () -> Unit) =
+    Surface(modifier.fillMaxWidth(), RoundedCornerShape(20.dp), MaterialTheme.colorScheme.surfaceContainerLow, content = contenido)
+
+@Composable
+fun IconoCategoria(c: Categoria) = Box(
+    Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), Alignment.Center,
+) { Icon(painterResource(c.icono), null, tint = MaterialTheme.colorScheme.onPrimaryContainer) }
+
+@Composable
+private fun Fila(
+    c: Categoria, titulo: String, detalle: String, alTocar: (() -> Unit)? = null, final: @Composable () -> Unit,
+) = Tarjeta {
+    Row(
+        (if (alTocar != null) Modifier.clickable(onClickLabel = "Editar", onClick = alTocar) else Modifier)
+            .heightIn(min = 72.dp).padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconoCategoria(c)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(titulo, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(detalle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        final()
+    }
+}

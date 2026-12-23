@@ -1,0 +1,7 @@
+<resources>
+    <color name="fondo">#F2F5F8</color>
+    <color name="icono_fondo">#1F3A5F</color>
+    <style name="Theme.YaToca" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/fondo</item>
+    </style>
+</resources>
