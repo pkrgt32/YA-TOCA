@@ -267,6 +267,60 @@ class AppTest {
         Sonido.callar()
     }
 
+    @Test fun botonEmpezarDesdeAhora() {
+        variosDatos()
+        pantalla.onNodeWithText("Todos").performClick()
+        // Solo el agua cuenta tiempo; los de hora fija no llevan el botón
+        pantalla.onAllNodesWithText("Empezar desde ahora").assertCountEquals(1)
+        val antes = centro.estado.value.recordatorios.first { it.id == 2 }.proxima
+        pantalla.onNodeWithText("Empezar desde ahora").performClick()
+        pantalla.waitForIdle()
+        foto("14-empezar")
+        assertEquals(hoyA(10, 12), centro.estado.value.recordatorios.first { it.id == 2 }.proxima)
+        assertEquals(centro.estado.value, Estado.deJson(centro.estado.value.aJson()))
+        pantalla.onNodeWithText("Próximo aviso: Hoy, 10:12").assertExists()
+        pantalla.onNodeWithText("Deshacer").performClick()
+        pantalla.waitForIdle()
+        assertEquals(antes, centro.estado.value.recordatorios.first { it.id == 2 }.proxima)
+    }
+
+    @Test fun guardarYEmpezarDesdeAhora() {
+        pantalla.onNodeWithContentDescription("Agregar").performClick()
+        pantalla.onNodeWithText("Tomar agua").performClick()
+        pantalla.onNodeWithText("Guardar y empezar desde ahora").performScrollTo().performClick()
+        assertEquals(hoyA(9, 0), centro.estado.value.recordatorios.single().proxima)
+        assertEquals(ahora, centro.estado.value.recordatorios.single().desdeEsteMomento)
+        assertEquals(hoyA(9, 0), alarmas.peekNextScheduledAlarm()!!.triggerAtMs)
+    }
+
+    @Test fun colorElegidoPorLaPersona() {
+        shadowOf(app as android.app.Application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        variosDatos()
+        pantalla.onNodeWithText("Todos").performClick()
+        pantalla.onNodeWithText("Pastilla de la presión").performClick()
+        pantalla.onNodeWithContentDescription("Morado").performScrollTo().performClick()
+        foto("15-elegir-color")
+        pantalla.onNodeWithText("Guardar").performScrollTo().performClick()
+        val r = centro.estado.value.recordatorios.first { it.id == 1 }
+        assertEquals(ColorRecordatorio.MORADO, r.color)
+        assertNotNull("cambiar el color no borra lo pendiente", r.pendienteDesde)
+        listOf(2 to ColorRecordatorio.AZUL, 3 to ColorRecordatorio.VERDE).forEach { (id, c) ->
+            centro.guardarRecordatorio(centro.estado.value.recordatorios.first { it.id == id }.copy(color = c))
+        }
+        assertEquals(centro.estado.value, Estado.deJson(centro.estado.value.aJson()))
+        pantalla.waitForIdle()
+        foto("16-todos-color")
+        pantalla.onNodeWithText("Hoy").performClick()
+        foto("17-hoy-color")
+    }
+
+    @Test @Config(qualifiers = "+night") fun coloresDeNoche() {
+        variosDatos()
+        centro.estado.value.recordatorios.zip(ColorRecordatorio.entries).forEach { (r, c) -> centro.guardarRecordatorio(r.copy(color = c)) }
+        pantalla.onNodeWithText("Todos").performClick()
+        foto("18-noche-color")
+    }
+
     @Test fun toqueAccidentalAlAparecerNoCuenta() {
         medicina()
         suenaLaAlarma()

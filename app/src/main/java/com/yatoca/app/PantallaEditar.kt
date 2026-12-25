@@ -4,8 +4,12 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Context
 import android.text.format.DateFormat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -13,8 +17,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -43,7 +49,7 @@ private fun inicial(c: Categoria, ahora: Long, motor: Motor): Recordatorio {
 @Composable
 fun PantallaEditar(
     original: Recordatorio?, estado: Estado, ahora: Long, motor: Motor,
-    alGuardar: (Recordatorio) -> Unit, alBorrar: () -> Unit, alCerrar: () -> Unit,
+    alGuardar: (Recordatorio, Boolean) -> Unit, alBorrar: () -> Unit, alCerrar: () -> Unit,
 ) {
     var r by remember { mutableStateOf(original) }
     var confirmarBorrar by remember { mutableStateOf(false) }
@@ -98,7 +104,7 @@ private fun OpcionCategoria(c: Categoria, alTocar: () -> Unit) = Surface(
 @Composable
 private fun Formulario(
     r: Recordatorio, original: Recordatorio?, estado: Estado, ahora: Long, motor: Motor,
-    alCambiar: (Recordatorio) -> Unit, alGuardar: (Recordatorio) -> Unit,
+    alCambiar: (Recordatorio) -> Unit, alGuardar: (Recordatorio, Boolean) -> Unit,
 ) {
     val contexto = LocalContext.current
     val hoy = motor.dia(ahora)
@@ -214,31 +220,66 @@ private fun Formulario(
         }
     }
 
+    ElegirColor(r.color) { cambiar(r.copy(color = it)) }
+
+    fun guardar(desdeAhora: Boolean) {
+        val conFecha = r.repeticion == Repeticion.UNA_VEZ || r.repeticion == Repeticion.DESDE_LA_ULTIMA
+        val mismaHora = original != null && original.repeticion == r.repeticion &&
+            original.fecha == r.fecha && original.hora == r.hora
+        error = when {
+            r.titulo.isBlank() -> "Escribe qué te recuerdo."
+            r.repeticion == Repeticion.TRAS_OTRO && estado.puedenIrAntesDe(r.id).none { it.id == r.trasId } ->
+                "Elige después de cuál."
+            r.porEspera && r.espera !in ESPERA_VALIDA -> "Escribe cuánto espero: de 1 minuto a 99 horas."
+            r.repeticion == Repeticion.DIAS && r.dias.isEmpty() -> "Elige al menos un día."
+            r.repeticion == Repeticion.CADA_RATO && r.horas.isEmpty() && r.cadaMinutos !in INTERVALO_VALIDO ->
+                "Escribe cada cuánto: de 5 minutos a 23 horas."
+            r.repeticion == Repeticion.CADA_RATO && r.horas.isEmpty() && r.horaFin <= r.hora -> "«Hasta» debe ser más tarde que la primera vez."
+            !desdeAhora && conFecha && !mismaHora &&
+                motor.instante(r.fecha ?: hoy, r.hora) <= ahora -> "Esa hora ya pasó. Elige otra."
+            else -> null
+        }
+        if (error == null) alGuardar(
+            r.copy(titulo = r.titulo.trim(), cadaMinutos = r.cadaMinutos.takeIf { it in INTERVALO_VALIDO } ?: 120, espera = r.espera.takeIf { it in ESPERA_VALIDA } ?: 15),
+            desdeAhora,
+        )
+    }
+
     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyLarge) }
     Button(
-        {
-            val conFecha = r.repeticion == Repeticion.UNA_VEZ || r.repeticion == Repeticion.DESDE_LA_ULTIMA
-            val mismaHora = original != null && original.repeticion == r.repeticion &&
-                original.fecha == r.fecha && original.hora == r.hora
-            error = when {
-                r.titulo.isBlank() -> "Escribe qué te recuerdo."
-                r.repeticion == Repeticion.TRAS_OTRO && estado.puedenIrAntesDe(r.id).none { it.id == r.trasId } ->
-                    "Elige después de cuál."
-                r.porEspera && r.espera !in ESPERA_VALIDA -> "Escribe cuánto espero: de 1 minuto a 99 horas."
-                r.repeticion == Repeticion.DIAS && r.dias.isEmpty() -> "Elige al menos un día."
-                r.repeticion == Repeticion.CADA_RATO && r.horas.isEmpty() && r.cadaMinutos !in INTERVALO_VALIDO ->
-                    "Escribe cada cuánto: de 5 minutos a 23 horas."
-                r.repeticion == Repeticion.CADA_RATO && r.horas.isEmpty() && r.horaFin <= r.hora -> "«Hasta» debe ser más tarde que la primera vez."
-                conFecha && !mismaHora &&
-                    motor.instante(r.fecha ?: hoy, r.hora) <= ahora -> "Esa hora ya pasó. Elige otra."
-                else -> null
-            }
-            if (error == null) alGuardar(
-                r.copy(titulo = r.titulo.trim(), cadaMinutos = r.cadaMinutos.takeIf { it in INTERVALO_VALIDO } ?: 120, espera = r.espera.takeIf { it in ESPERA_VALIDA } ?: 15),
-            )
-        },
+        { guardar(desdeAhora = false) },
         Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 60.dp), shape = RoundedCornerShape(16.dp),
     ) { Text("Guardar", style = MaterialTheme.typography.titleMedium) }
+    if (r.puedeEmpezarAhora) OutlinedButton(
+        { guardar(desdeAhora = true) }, Modifier.fillMaxWidth().heightIn(min = 56.dp), shape = RoundedCornerShape(16.dp),
+    ) { Text("Guardar y empezar desde ahora") }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ElegirColor(elegido: ColorRecordatorio?, alElegir: (ColorRecordatorio?) -> Unit) {
+    Seccion("Color")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        (listOf(null) + ColorRecordatorio.entries).forEach { c ->
+            val puesto = c == elegido
+            Box(
+                Modifier.size(48.dp).clip(CircleShape)
+                    .background(c?.fuerte ?: MaterialTheme.colorScheme.surfaceContainerLow)
+                    .border(
+                        if (puesto) 3.dp else 1.dp,
+                        if (puesto) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.outlineVariant, CircleShape,
+                    )
+                    .selectable(puesto, role = Role.RadioButton) { alElegir(c) }
+                    .semantics { contentDescription = c?.nombre ?: "Sin color" },
+                Alignment.Center,
+            ) {
+                if (puesto) Icon(
+                    painterResource(R.drawable.ic_hecho), null,
+                    tint = if (c == null) MaterialTheme.colorScheme.onSurface else TEXTO_SOBRE_COLOR,
+                )
+            }
+        }
+    }
 }
 
 @Composable

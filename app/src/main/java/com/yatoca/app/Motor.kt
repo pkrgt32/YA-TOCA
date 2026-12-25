@@ -30,7 +30,7 @@ class Motor(private val zona: ZoneId) {
             Repeticion.DIAS -> (0L..7L).asSequence().map(hoy::plusDays)
                 .filter { it.dayOfWeek.value in r.dias }.map { instante(it, r.hora) }
             Repeticion.CADA_RATO -> (0L..1L).asSequence().map(hoy::plusDays)
-                .flatMap { d -> r.horasDelDia.asSequence().map { instante(d, it) } }
+                .flatMap { d -> vecesDelDia(r, d) }
             Repeticion.MENSUAL -> (0L..1L).asSequence().map { YearMonth.from(hoy).plusMonths(it) }
                 .map { instante(it.atDay(minOf(r.diaDelMes, it.lengthOfMonth())), r.hora) }
                 .plus(listOfNotNull(r.fecha).map { instante(it, r.hora) })
@@ -38,9 +38,28 @@ class Motor(private val zona: ZoneId) {
         return opciones.filter { it > desde }.minOrNull()
     }
 
+    private fun vecesDelDia(r: Recordatorio, d: LocalDate): Sequence<Long> {
+        val inicio = r.desdeEsteMomento
+        if (inicio == null || r.horas.isNotEmpty() || dia(inicio) != d) return r.horasDelDia.asSequence().map { instante(d, it) }
+        val fin = instante(d, r.horaFin)
+        return generateSequence(inicio + r.cadaMinutos * MINUTO) { it + r.cadaMinutos * MINUTO }.takeWhile { it <= fin }
+    }
+
+    /** "Empezar desde ahora": el primer aviso llega cuando pase la espera. Los demás días siguen su horario normal. */
+    fun desdeAhora(r: Recordatorio, ahora: Long): Cambio {
+        if (!r.puedeEmpezarAhora) return Cambio(r)
+        val limpio = sinPendiente(r).copy(activo = true, saltarHasta = 0)
+        val nuevo = when (r.repeticion) {
+            Repeticion.DESDE_LA_ULTIMA -> esperar(limpio, ahora)
+            Repeticion.TRAS_OTRO -> limpio.copy(proxima = ahora + r.espera * MINUTO)
+            else -> limpio.copy(desdeEsteMomento = ahora).let { it.copy(proxima = siguiente(it, ahora)) }
+        }
+        return Cambio(nuevo, r.pendienteDesde?.let { registro(r, it, Respuesta.SIN_RESPUESTA, ahora) })
+    }
+
     /** Deja listo un recordatorio nuevo, editado o reactivado. */
     fun programar(r: Recordatorio, ahora: Long): Recordatorio {
-        val limpio = r.copy(activo = true, pendienteDesde = null, insistirEn = null, pospuesto = false, saltarHasta = 0)
+        val limpio = r.copy(activo = true, pendienteDesde = null, insistirEn = null, pospuesto = false, saltarHasta = 0, desdeEsteMomento = null)
         // Si ya pasó, se pregunta de inmediato en vez de perderse.
         val conFecha = r.repeticion == Repeticion.UNA_VEZ || r.repeticion == Repeticion.DESDE_LA_ULTIMA
         val proxima = if (r.repeticion == Repeticion.TRAS_OTRO) null else if (conFecha) instante(requireNotNull(r.fecha), r.hora) else siguiente(limpio, ahora)

@@ -58,6 +58,7 @@ class Centro(private val app: Context, var reloj: () -> Long = System::currentTi
 
     fun hecho(id: Int, vez: Long? = null) = responder(id, vez, motor::hecho)
     fun posponer(id: Int, vez: Long? = null) = responder(id, vez, motor::posponer)
+    fun desdeAhora(id: Int) = responder(id, null, motor::desdeAhora)
     fun hoyNo(id: Int, vez: Long? = null) = responder(id, vez, motor::hoyNo)
 
     /**
@@ -107,9 +108,9 @@ class Centro(private val app: Context, var reloj: () -> Long = System::currentTi
         revisar()
     }
 
-    /** Crea (id = 0) o modifica un recordatorio. */
+    /** Crea (id = 0) o modifica un recordatorio; con [desdeAhora], su tiempo empieza a contar ya. */
     @Synchronized
-    fun guardarRecordatorio(r: Recordatorio) {
+    fun guardarRecordatorio(r: Recordatorio, desdeAhora: Boolean = false) {
         val e = _estado.value
         val anterior = e.recordatorios.find { it.id == r.id }
         when {
@@ -117,8 +118,8 @@ class Centro(private val app: Context, var reloj: () -> Long = System::currentTi
                 val id = e.ultimoId + 1
                 guardar(e.copy(recordatorios = e.recordatorios + motor.programar(r.copy(id = id), reloj()), ultimoId = id))
             }
-            // Solo cambió el nombre: lo pendiente sigue pendiente.
-            anterior.mismoHorario(r) -> reemplazar(anterior.copy(titulo = r.titulo, categoria = r.categoria))
+            // Solo cambió el nombre o el color: lo pendiente sigue pendiente.
+            anterior.mismoHorario(r) -> reemplazar(anterior.copy(titulo = r.titulo, categoria = r.categoria, color = r.color))
             else -> {
                 val nuevo = motor.programar(r, reloj())
                 // Si ya estaba contando o preguntando tras el mismo recordatorio, no se pierde esta vez.
@@ -128,6 +129,7 @@ class Centro(private val app: Context, var reloj: () -> Long = System::currentTi
                 Avisos.quitar(app, r.id)
             }
         }
+        if (desdeAhora) this.desdeAhora(if (anterior == null) e.ultimoId + 1 else r.id)
         revisar()
     }
 

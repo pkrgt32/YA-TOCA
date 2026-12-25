@@ -177,6 +177,33 @@ class MotorTest {
         assertEquals(listOf(1, 2, 3), e.puedenIrAntesDe(0).map { it.id })
     }
 
+    @Test fun empezarDesdeAhoraSoloCambiaHoy() {
+        val agua = m.programar(rec(Repeticion.CADA_RATO, 9 * 60).copy(categoria = Categoria.AGUA), t("2026-01-05T09:30"))
+        var r = m.desdeAhora(agua, t("2026-01-05T15:20")).recordatorio!!
+        val veces = mutableListOf<String?>()
+        repeat(4) {
+            val x = r.proxima!!
+            veces += f(x)
+            r = m.hecho(m.alLlegarLaHora(r, x, a).recordatorio!!, x).recordatorio!!
+        }
+        assertEquals(listOf("2026-01-05T17:20", "2026-01-05T19:20", "2026-01-06T09:00", "2026-01-06T11:00"), veces)
+        // Muy tarde: ya no cabe hoy, sigue mañana
+        assertEquals("2026-01-06T09:00", f(m.desdeAhora(agua, t("2026-01-05T20:30")).recordatorio!!.proxima))
+        // En pausa: se reactiva
+        assertEquals("2026-01-05T17:20", f(m.desdeAhora(m.pausar(agua), t("2026-01-05T15:20")).recordatorio!!.siguienteAviso))
+    }
+
+    @Test fun empezarDesdeAhoraEnEsperas() {
+        val tras = rec(Repeticion.TRAS_OTRO).copy(trasId = 9, espera = 15, pendienteDesde = t("2026-01-05T10:00"), insistirEn = t("2026-01-05T10:05"))
+        val c = m.desdeAhora(tras, t("2026-01-05T10:02"))
+        assertEquals("2026-01-05T10:17", f(c.recordatorio!!.siguienteAviso))
+        assertEquals(Respuesta.SIN_RESPUESTA, c.registro!!.respuesta)
+        val misma = rec(Repeticion.DESDE_LA_ULTIMA).copy(fecha = LocalDate.parse("2026-01-04"), espera = 480)
+        assertEquals("2026-01-05T18:00", f(m.desdeAhora(misma, t("2026-01-05T10:00")).recordatorio!!.siguienteAviso))
+        val diario = m.programar(rec(Repeticion.DIAS), t("2026-01-05T07:00"))
+        assertEquals(diario, m.desdeAhora(diario, t("2026-01-05T07:00")).recordatorio)
+    }
+
     @Test fun hechoPorAdelantadoNoVuelveASonarHoy() {
         val r = m.programar(rec(Repeticion.DIAS), t("2026-01-05T07:00"))
         val h = m.hecho(r, t("2026-01-05T07:30")).recordatorio!!

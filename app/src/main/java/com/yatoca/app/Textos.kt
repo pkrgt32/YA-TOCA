@@ -32,6 +32,9 @@ fun cadaCuanto(minutos: Int) = when {
     else -> "${minutos / 60} h ${minutos % 60} min"
 }
 
+fun Context.cuando(instante: Long, ahora: Long, motor: Motor) =
+    "${nombreDia(motor.dia(instante), motor.dia(ahora))}, ${hora(motor.minutoDelDia(instante))}"
+
 /** "15 min", "8 h", "1 h 30 min" */
 fun duracion(minutos: Int) =
     listOfNotNull("${minutos / 60} h".takeIf { minutos >= 60 }, "${minutos % 60} min".takeIf { minutos % 60 != 0 }).joinToString(" ")

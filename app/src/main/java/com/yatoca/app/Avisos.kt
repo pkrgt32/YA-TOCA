@@ -42,6 +42,7 @@ object Avisos {
         val aviso = base(c)
             .setSmallIcon(r.categoria.icono)
             .setContentTitle(r.titulo)
+            .apply { r.color?.let { setColor(it.argb.toInt()) } }
             .setContentText(r.categoria.pregunta)
             .setOngoing(true)
             // En pantalla bloqueada con contenido privado oculto no se ve qué medicamento o pago es.

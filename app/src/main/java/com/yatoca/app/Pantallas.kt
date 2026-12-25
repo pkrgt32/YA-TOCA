@@ -73,7 +73,11 @@ fun AppYaToca(centro: Centro) {
         BackHandler { editando = CERRADO }
         PantallaEditar(
             original, estado, ahora, centro.motor,
-            alGuardar = { centro.guardarRecordatorio(it); actualizar(); editando = CERRADO },
+            alGuardar = { r, desdeAhora ->
+                centro.guardarRecordatorio(r, desdeAhora)
+                actualizar()
+                editando = CERRADO
+            },
             alBorrar = { centro.borrar(editando); editando = CERRADO },
             alCerrar = { editando = CERRADO },
         )
@@ -122,7 +126,15 @@ fun AppYaToca(centro: Centro) {
                     },
                     alArreglado = ::actualizar,
                 )
-                Pestana.TODOS -> PantallaTodos(estado, ahora, centro.motor, { editando = it.id }, centro::activar)
+                Pestana.TODOS -> PantallaTodos(
+                    estado, ahora, centro.motor, { editando = it.id }, centro::activar,
+                    alEmpezar = { r ->
+                        val deshacer = centro.desdeAhora(r.id)
+                        val proxima = centro.estado.value.recordatorios.find { it.id == r.id }?.proxima
+                        val cuando = proxima?.let { contexto.cuando(it, centro.reloj(), centro.motor) }
+                        responder("Próximo aviso: $cuando") { deshacer }
+                    },
+                )
                 Pestana.AJUSTES -> PantallaAjustes(estado.ajustes, problemas, { centro.cambiarAjustes(it); actualizar() }, ::actualizar)
             }
         }
@@ -172,7 +184,7 @@ private fun PantallaHoy(
         if (luego.isNotEmpty()) {
             item { Seccion("Más tarde") }
             items(luego, key = { "r${it.id}" }) { r ->
-                Fila(r.categoria, r.titulo, contexto.hora(motor.minutoDelDia(r.proxima!!))) {
+                Fila(r.categoria, r.color, r.titulo, contexto.hora(motor.minutoDelDia(r.proxima!!))) {
                     TextButton(onClick = { alHecho(r) }) { Text("Ya lo hice") }
                 }
             }
@@ -182,7 +194,8 @@ private fun PantallaHoy(
             items(hechos, key = { "h${it.last().recordatorioId}" }) { veces ->
                 val ultima = veces.last()
                 val hora = contexto.hora(motor.minutoDelDia(ultima.cuando))
-                Fila(ultima.categoria, ultima.titulo, if (veces.size == 1) "Hecho, $hora" else "${veces.size} veces, la última $hora") {
+                val color = estado.recordatorios.find { it.id == ultima.recordatorioId }?.color
+                Fila(ultima.categoria, color, ultima.titulo, if (veces.size == 1) "Hecho, $hora" else "${veces.size} veces, la última $hora") {
                     Icon(
                         painterResource(R.drawable.ic_hecho), null,
                         Modifier.padding(end = 12.dp), tint = MaterialTheme.colorScheme.primary,
@@ -200,8 +213,9 @@ fun TarjetaPendiente(
     r: Recordatorio, ahora: Long, alHecho: () -> Unit, alPosponer: () -> Unit, alHoyNo: () -> Unit,
     activa: Boolean = true,
 ) {
-    val colores = MaterialTheme.colorScheme
-    Surface(color = colores.tertiaryContainer, contentColor = colores.onTertiaryContainer, shape = RoundedCornerShape(24.dp)) {
+    val fondo = r.color?.fuerte ?: MaterialTheme.colorScheme.tertiaryContainer
+    val texto = if (r.color == null) MaterialTheme.colorScheme.onTertiaryContainer else TEXTO_SOBRE_COLOR
+    Surface(color = fondo, contentColor = texto, shape = RoundedCornerShape(24.dp)) {
         Column(Modifier.fillMaxWidth().padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(painterResource(r.categoria.icono), null, Modifier.size(22.dp))
@@ -214,12 +228,12 @@ fun TarjetaPendiente(
             Spacer(Modifier.height(16.dp))
             Button(
                 { if (activa) alHecho() }, Modifier.fillMaxWidth().heightIn(min = 60.dp), shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(colores.onTertiaryContainer, colores.tertiaryContainer),
+                colors = ButtonDefaults.buttonColors(texto, fondo),
             ) { Text("Ya lo hice", style = MaterialTheme.typography.titleMedium) }
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val color = ButtonDefaults.outlinedButtonColors(contentColor = colores.onTertiaryContainer)
-                val borde = androidx.compose.foundation.BorderStroke(1.dp, colores.onTertiaryContainer)
+                val color = ButtonDefaults.outlinedButtonColors(contentColor = texto)
+                val borde = androidx.compose.foundation.BorderStroke(1.dp, texto)
                 val mod = Modifier.weight(1f).heightIn(min = 52.dp)
                 OutlinedButton({ if (activa) alPosponer() }, mod, shape = RoundedCornerShape(16.dp), colors = color, border = borde) { Text("En 10 min") }
                 OutlinedButton({ if (activa) alHoyNo() }, mod, shape = RoundedCornerShape(16.dp), colors = color, border = borde) { Text(r.textoNo) }
@@ -231,6 +245,7 @@ fun TarjetaPendiente(
 @Composable
 private fun PantallaTodos(
     estado: Estado, ahora: Long, motor: Motor, alAbrir: (Recordatorio) -> Unit, alActivar: (Int, Boolean) -> Unit,
+    alEmpezar: (Recordatorio) -> Unit,
 ) {
     val contexto = LocalContext.current
     val hoy = motor.dia(ahora)
@@ -241,7 +256,19 @@ private fun PantallaTodos(
             val grupo = estado.recordatorios.filter { it.categoria == c }.sortedBy { it.titulo.lowercase() }
             items(grupo, key = { it.id }) { r ->
                 val detalle = contexto.describir(r, hoy, estado.recordatorios)
-                Fila(c, r.titulo, if (r.activo) detalle else "En pausa. $detalle", { alAbrir(r) }) {
+                val proximo = if (r.puedeEmpezarAhora && r.proxima != null) "\nPróximo: ${contexto.cuando(r.proxima, ahora, motor)}" else ""
+                Fila(
+                    c, r.color, r.titulo, if (r.activo) detalle + proximo else "En pausa. $detalle", { alAbrir(r) },
+                    abajo = if (!r.puedeEmpezarAhora) null else {
+                        {
+                            OutlinedButton(
+                                { alEmpezar(r) }, Modifier.padding(top = 8.dp).heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface),
+                            ) { Text("Empezar desde ahora") }
+                        }
+                    },
+                ) {
                     Switch(
                         r.activo, { alActivar(r.id, it) },
                         Modifier.padding(end = 12.dp).semantics { contentDescription = "Activar ${r.titulo}" },
@@ -267,27 +294,29 @@ fun Seccion(texto: String) = Text(
 )
 
 @Composable
-fun Tarjeta(modifier: Modifier = Modifier, contenido: @Composable () -> Unit) =
-    Surface(modifier.fillMaxWidth(), RoundedCornerShape(20.dp), MaterialTheme.colorScheme.surfaceContainerLow, content = contenido)
+fun Tarjeta(modifier: Modifier = Modifier, color: ColorRecordatorio? = null, contenido: @Composable () -> Unit) =
+    Surface(modifier.fillMaxWidth(), RoundedCornerShape(20.dp), fondoTarjeta(color), MaterialTheme.colorScheme.onSurface, content = contenido)
 
 @Composable
-fun IconoCategoria(c: Categoria) = Box(
-    Modifier.size(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer), Alignment.Center,
-) { Icon(painterResource(c.icono), null, tint = MaterialTheme.colorScheme.onPrimaryContainer) }
+fun IconoCategoria(c: Categoria, color: ColorRecordatorio? = null) = Box(
+    Modifier.size(44.dp).clip(CircleShape).background(color?.fuerte ?: MaterialTheme.colorScheme.primaryContainer), Alignment.Center,
+) { Icon(painterResource(c.icono), null, tint = if (color == null) MaterialTheme.colorScheme.onPrimaryContainer else TEXTO_SOBRE_COLOR) }
 
 @Composable
 private fun Fila(
-    c: Categoria, titulo: String, detalle: String, alTocar: (() -> Unit)? = null, final: @Composable () -> Unit,
-) = Tarjeta {
+    c: Categoria, color: ColorRecordatorio?, titulo: String, detalle: String, alTocar: (() -> Unit)? = null,
+    abajo: (@Composable () -> Unit)? = null, final: @Composable () -> Unit,
+) = Tarjeta(color = color) {
     Row(
         (if (alTocar != null) Modifier.clickable(onClickLabel = "Editar", onClick = alTocar) else Modifier)
             .heightIn(min = 72.dp).padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconoCategoria(c)
+        IconoCategoria(c, color)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(titulo, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(detalle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            abajo?.invoke()
         }
         final()
     }

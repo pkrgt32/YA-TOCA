@@ -7,11 +7,12 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// Un solo color fuerte (amarillo) y significa una sola cosa: "esto espera tu respuesta".
+// El amarillo marca lo que espera respuesta, salvo que la persona haya elegido otro color para ese recordatorio.
 private val claro = lightColorScheme(
     primary = Color(0xFF1F3A5F), onPrimary = Color.White,
     primaryContainer = Color(0xFFD9E4F2), onPrimaryContainer = Color(0xFF12263F),
@@ -46,6 +47,15 @@ private val letra = Typography(
     bodyMedium = TextStyle(fontSize = 15.sp, lineHeight = 21.sp),
     labelLarge = TextStyle(fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
 )
+
+val ColorRecordatorio.fuerte get() = Color(argb)
+val TEXTO_SOBRE_COLOR = Color(0xFF1C1B1F)
+
+/** Fondo suave de las tarjetas de la lista; se mezcla con el fondo para servir de día y de noche. */
+@Composable
+fun fondoTarjeta(c: ColorRecordatorio?): Color = MaterialTheme.colorScheme.surfaceContainerLow.let { base ->
+    if (c == null) base else c.fuerte.copy(alpha = if (isSystemInDarkTheme()) .20f else .35f).compositeOver(base)
+}
 
 @Composable
 fun TemaYaToca(contenido: @Composable () -> Unit) =

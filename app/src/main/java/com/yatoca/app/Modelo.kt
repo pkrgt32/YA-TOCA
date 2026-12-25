@@ -12,6 +12,18 @@ enum class Categoria(val nombre: String, val pregunta: String, val ejemplo: Stri
     TAREA("Algo que hacer", "¿Ya lo hiciste?", "Llamar al doctor", R.drawable.ic_tarea),
 }
 
+/** Colores que puede elegir la persona. Todos se leen bien con texto oscuro encima. */
+enum class ColorRecordatorio(val nombre: String, val argb: Long) {
+    ROJO("Rojo", 0xFFF59A93),
+    NARANJA("Naranja", 0xFFFFB26B),
+    AMARILLO("Amarillo", 0xFFFFD666),
+    VERDE("Verde", 0xFF8FD694),
+    TURQUESA("Turquesa", 0xFF6FD3CF),
+    AZUL("Azul", 0xFF8DBDF5),
+    MORADO("Morado", 0xFFC3A6F2),
+    ROSA("Rosa", 0xFFF5A3CF),
+}
+
 enum class Repeticion(val nombre: String) {
     UNA_VEZ("Una sola vez"),
     CADA_RATO("Varias veces al día"),
@@ -46,6 +58,8 @@ data class Recordatorio(
     val espera: Int = 15,
     /** TRAS_OTRO: id del recordatorio que va antes. */
     val trasId: Int = 0,
+    /** null = el color normal de la app. */
+    val color: ColorRecordatorio? = null,
 
     val activo: Boolean = true,
     /** Próxima vez que toca. */
@@ -54,6 +68,8 @@ data class Recordatorio(
     val pendienteDesde: Long? = null,
     /** Cuándo se vuelve a preguntar por la vez pendiente. */
     val insistirEn: Long? = null,
+    /** CADA_RATO: ese día se cuenta desde este momento ("Empezar desde ahora"), no desde [hora]. */
+    val desdeEsteMomento: Long? = null,
     /** Se contestó "En 10 min": sigue pendiente, pero no debe reaparecer hasta entonces. */
     val pospuesto: Boolean = false,
     /** No volver a tocar antes de este momento (se contestó por adelantado o "Hoy no"). */
@@ -66,6 +82,9 @@ data class Recordatorio(
 
     /** La hora sale de cuándo se contestó, no de un horario fijo. */
     val porEspera get() = repeticion == Repeticion.DESDE_LA_ULTIMA || repeticion == Repeticion.TRAS_OTRO
+
+    /** Los que cuentan tiempo; los de hora fija no pueden "empezar desde ahora". */
+    val puedeEmpezarAhora get() = porEspera || (repeticion == Repeticion.CADA_RATO && horas.isEmpty())
 
     /** Saltar el agua es por hoy; saltar una toma de medicamento no debe cancelar las siguientes. */
     val saltaSoloEstaVez get() = porEspera || (repeticion == Repeticion.CADA_RATO && categoria != Categoria.AGUA)
@@ -150,10 +169,12 @@ data class Estado(
                 put("horas", JSONArray(r.horas))
                 put("espera", r.espera)
                 put("trasId", r.trasId)
+                putOpt("color", r.color?.name)
                 put("activo", r.activo)
                 putOpt("proxima", r.proxima)
                 putOpt("pendienteDesde", r.pendienteDesde)
                 putOpt("insistirEn", r.insistirEn)
+                putOpt("desdeEsteMomento", r.desdeEsteMomento)
                 put("pospuesto", r.pospuesto)
                 put("saltarHasta", r.saltarHasta)
             }
@@ -200,10 +221,12 @@ data class Estado(
                         horas = (0 until horas.length()).map(horas::getInt),
                         espera = r.optInt("espera", 15),
                         trasId = r.optInt("trasId"),
+                        color = ColorRecordatorio.entries.find { it.name == r.optString("color") },
                         activo = r.getBoolean("activo"),
                         proxima = r.largo("proxima"),
                         pendienteDesde = r.largo("pendienteDesde"),
                         insistirEn = r.largo("insistirEn"),
+                        desdeEsteMomento = r.largo("desdeEsteMomento"),
                         pospuesto = r.optBoolean("pospuesto"),
                         saltarHasta = r.getLong("saltarHasta"),
                     )
